@@ -11,7 +11,26 @@ const INITIAL_FIELDS = {
   dbName: '',
   user: '',
   password: '',
-  sslMode: 'disable',
+  sslMode: 'prefer',
+}
+
+// isLocalHost reports whether host names this machine, where an unencrypted
+// connection never leaves it.
+function isLocalHost(host) {
+  const h = host.trim().toLowerCase()
+  return h === '' || h === 'localhost' || h === '::1' || h === '[::1]' || /^127\./.test(h)
+}
+
+// sslModeWarning returns the line shown under SSL Mode, or '' for none.
+function sslModeWarning(host, sslMode) {
+  if (isLocalHost(host)) return ''
+  if (sslMode === 'disable') {
+    return `With "disable", the password and the evidence are sent to ${host.trim()} unencrypted.`
+  }
+  if (sslMode === 'prefer') {
+    return `With "prefer", the connection to ${host.trim()} is unencrypted if the server does not offer TLS. Use "require" or stricter to rule that out.`
+  }
+  return ''
 }
 
 function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailure, onClose }) {
@@ -25,6 +44,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
   // button shows its busy label; the other is disabled with its normal label.
   const [busy, setBusy] = useState(null)
   const loading = busy !== null
+  const sslWarning = sslModeWarning(host, sslMode)
   // error is the main inline error line. errorDetail is the raw error text
   // shown beneath it, muted, when error holds the plain-language message.
   const [error, setError] = useState('')
@@ -236,11 +256,14 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               onChange={(e) => setSslMode(e.target.value)}
               disabled={loading}
             >
-              <option value="disable">disable</option>
-              <option value="prefer">prefer</option>
-              <option value="require">require</option>
+              <option value="disable">disable (no encryption)</option>
+              <option value="prefer">prefer (encrypt if the server can)</option>
+              <option value="require">require (always encrypt)</option>
+              <option value="verify-ca">verify-ca (encrypt, check the certificate authority)</option>
+              <option value="verify-full">verify-full (encrypt, check the certificate and host name)</option>
             </select>
           </div>
+          {sslWarning && <div className="pg-warning">{sslWarning}</div>}
           {mode !== 'push' && (
             <div className="pg-reset-row">
               <button type="button" className="pg-reset" onClick={handleReset} disabled={loading}>
