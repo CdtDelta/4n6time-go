@@ -1062,6 +1062,7 @@ function App() {
   const handleNoteAdded = useCallback(() => {
     loadPage(currentPage)
     setFilterVersion(v => v + 1)
+    setHistogramVersion(v => v + 1)
     markOtherTabsStale()
   }, [currentPage, loadPage, markOtherTabsStale])
 
@@ -1071,6 +1072,7 @@ function App() {
       setSelectedEvent(null)
       loadPage(currentPage)
       setFilterVersion(v => v + 1)
+      setHistogramVersion(v => v + 1)
       setStatus('Examiner note deleted')
       markOtherTabsStale()
     } catch (err) {
@@ -1211,6 +1213,7 @@ function App() {
       setBulkColor('')
       if (viewDependsOn(edited)) {
         loadPage(currentPage)
+        setHistogramVersion(v => v + 1)
       } else {
         const patch = (e) => {
           const r = updated.get(e.id)
