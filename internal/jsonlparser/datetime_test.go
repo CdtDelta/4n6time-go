@@ -148,3 +148,30 @@ func TestRawPlasoDatetime_Other(t *testing.T) {
 		})
 	}
 }
+
+// Plaso releases such as 20200717 have no date_time object on events.
+func TestReadEvents_NoDateTimeObject(t *testing.T) {
+	path := writeTempFile(t, "old.jsonl",
+		`{"data_type": "test:a", "timestamp": 0, "timestamp_desc": "Not a time", "message": "unset", "parser": "p"}`+"\n"+
+			`{"data_type": "test:a", "timestamp": 0, "timestamp_desc": "Creation Time", "message": "epoch", "parser": "p"}`+"\n")
+	result, err := ReadEvents(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Not a time", "1970-01-01 00:00:00"} {
+		if got := result.Events[i].Datetime; got != want {
+			t.Errorf("%s datetime = %q, want %q", result.Events[i].Desc, got, want)
+		}
+	}
+}
+
+func TestReadEvents_EventTagObject(t *testing.T) {
+	path := writeTempFile(t, "tag.jsonl", `{"data_type": "test:a", "date_time": {"__class_name__": "PosixTime", "timestamp": 1}, "timestamp": 1000000, "message": "m", "parser": "p", "tag": {"__container_type__": "event_tag", "__type__": "AttributeContainer", "labels": ["malware", "review"]}}`+"\n")
+	result, err := ReadEvents(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Events[0].Tag; got != "malware, review" {
+		t.Errorf("tag = %q, want %q", got, "malware, review")
+	}
+}

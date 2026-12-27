@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/csvparser"
@@ -67,6 +68,16 @@ type Progress struct {
 	// UnparseableExamples describes up to 10 of the skipped values, for the
 	// log. Set by parsers that report examples; empty otherwise.
 	UnparseableExamples []string
+	// Warning is set by the parser when the file imported but the examiner
+	// should know something about its events; empty otherwise.
+	Warning string
+}
+
+// setWarning records a parser's warning. A nil receiver ignores it.
+func (p *Progress) setWarning(message string) {
+	if p != nil {
+		p.Warning = message
+	}
 }
 
 // setUnparseable records a parser's unparseable-timestamp count. A nil
@@ -480,7 +491,31 @@ func importL2TCSV(path string, store database.Store, p *Progress) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("reading CSV: %w", err)
 	}
+	p.setWarning(nonUTCWarning(result.NonUTC))
 	return insertEvents(store, result.Events, p)
+}
+
+// nonUTCWarning describes L2T CSV events whose times are not in UTC, or returns
+// an empty string if there are none. Zone abbreviations such as EST and IST are
+// ambiguous, so the times are stored as written instead of being converted.
+func nonUTCWarning(zones map[string]int) string {
+	if len(zones) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(zones))
+	total := 0
+	for name, count := range zones {
+		names = append(names, name)
+		total += count
+	}
+	sort.Strings(names)
+	if len(names) > 5 {
+		names = append(names[:5], "and others")
+	}
+	return fmt.Sprintf("%d event(s) are not in UTC (timezone: %s). Their times were stored as written, "+
+		"so they will not line up with UTC events when you sort or filter. "+
+		"To fix this, run psort again with UTC output and import that file into a new database.",
+		total, strings.Join(names, ", "))
 }
 
 // --- Dynamic CSV ---

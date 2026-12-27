@@ -33,6 +33,18 @@ type ReadResult struct {
 	Events   []*model.Event
 	Count    int
 	Excluded int
+	// NonUTC counts events per time zone, for zones other than UTC. Their
+	// datetimes are stored as written, not converted.
+	NonUTC map[string]int
+}
+
+// isUTC reports whether an L2T timezone value means UTC or names no zone.
+func isUTC(zone string) bool {
+	switch strings.ToUpper(strings.TrimSpace(zone)) {
+	case "", "-", "UTC", "GMT", "Z", "ZULU", "ETC/UTC":
+		return true
+	}
+	return false
 }
 
 // ValidateHeader checks if a CSV file has a valid L2T header.
@@ -115,6 +127,12 @@ func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func
 		event := rowToEvent(row)
 		result.Events = append(result.Events, event)
 		result.Count++
+		if !isUTC(event.Timezone) {
+			if result.NonUTC == nil {
+				result.NonUTC = make(map[string]int)
+			}
+			result.NonUTC[strings.TrimSpace(event.Timezone)]++
+		}
 
 		if onProgress != nil && result.Count%10000 == 0 {
 			onProgress(result.Count)

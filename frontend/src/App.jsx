@@ -705,11 +705,12 @@ function App() {
         setShowFilters(false)
         setSelectedEvent(null)
         setStatus(`Imported: ${info.eventCount.toLocaleString()} events`)
-        if (info.importUnparseable > 0) {
+        if (info.importUnparseable > 0 || info.importWarning) {
           setImportNotice({
             file: path.split(/[\\/]/).pop(),
             imported: info.importedEvents,
             unparseable: info.importUnparseable,
+            warning: info.importWarning,
             logEnabled: info.importLogEnabled,
           })
         }

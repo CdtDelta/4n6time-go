@@ -4,10 +4,19 @@ All notable changes to 4n6time-go are documented in this file.
 
 ## Unreleased
 
+### New
+
+- **Warning when an L2T CSV is not in UTC.** The times are stored as written, as before, because zone abbreviations such as EST are ambiguous. A notice after the import now gives the number of affected events and their zones, and the log records it.
+
 ### Fixes
 
 - **Plaso JSONL imports get the correct datetime for every Plaso date and time class.** In the raw Plaso event format, which `psort.py -o json_line` writes, nanosecond POSIX times were read as Windows FILETIME values and landed thousands of years in the future, and `TimeElements` times were left empty. The importer now uses the UTC `timestamp` Plaso writes on every event, and decodes the nested `date_time` object only when that is missing. The same change corrects other classes, such as millisecond POSIX and HFS times, and times with a time zone offset. Unset or invalid times, and times outside years 1 to 9999, are stored as "Not a time" (empty on PostgreSQL). ([#2](https://github.com/CdtDelta/4n6time-go/issues/2))
-- **Databases with affected imports need a reimport.** Their datetime values are not repaired by opening them in this version. Import the original JSONL files again, into a new database so events are not duplicated.
+- **Dynamic CSV datetimes with a UTC offset are converted to UTC.** psort writes them with `--output_time_zone`. The offset was dropped, so the events were stored hours off and labelled UTC.
+- **One impossible date no longer fails a PostgreSQL import.** A value such as February 31 is stored as an empty datetime, like other unusable values. SQLite still keeps the original text.
+- **TLN and L2TTLN dates before 1970 are kept.** They were stored as "Not a time". A time of 0 still is.
+- **Plaso JSONL from releases without date and time objects on events (such as 20200717)** stores "Not a time" events as such, instead of 1970-01-01.
+- **Plaso JSONL tags show their labels** instead of raw `map[...]` text.
+- **Databases with affected imports need a reimport.** Their datetime values are not repaired by opening them in this version. Import the original files again, into a new database so events are not duplicated.
 
 ## v0.19.0 (2026-10-30)
 

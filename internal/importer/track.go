@@ -68,6 +68,9 @@ type TrackedResult struct {
 	// skipped (Progress.Unparseable). It is zero for formats that do not
 	// report one, and set only by ImportFile.
 	Unparseable int
+	// Warning is the parser's message about the imported events
+	// (Progress.Warning), or empty.
+	Warning string
 	// ImportErr is the error from the import itself. The row is then marked failed.
 	ImportErr error
 	// RecordErr is the error from creating or finalizing the row. When ID is
@@ -150,6 +153,10 @@ func ImportFile(path string, format *Format, formatLabel, label string, store da
 	})
 	if p != nil {
 		res.Unparseable = p.Unparseable
+		res.Warning = p.Warning
+	}
+	if p != nil && p.Warning != "" {
+		logAt(logf, "WARN", filepath.Base(path)+": "+p.Warning)
 	}
 	if p != nil && p.Unparseable > 0 {
 		logAt(logf, "INFO", fmt.Sprintf("%s: %d unparseable timestamp value(s) skipped",
