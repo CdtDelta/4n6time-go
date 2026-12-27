@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -95,7 +94,24 @@ func (a *App) logWrite(level, msg string) {
 		return
 	}
 	ts := time.Now().Format("2006-01-02 15:04:05")
-	fmt.Fprintf(a.logFile, "%s [%s] %s\n", ts, level, msg)
+	fmt.Fprintf(a.logFile, "%s [%s] %s\n", ts, level, logLine(msg))
+}
+
+// logLineBreaks replaces the characters a log reader treats as a line end
+// with their visible escapes.
+var logLineBreaks = strings.NewReplacer(
+	"\r", `\r`,
+	"\n", `\n`,
+	"\u0085", `\u0085`, // next line
+	"\u2028", `\u2028`, // line separator
+	"\u2029", `\u2029`, // paragraph separator
+)
+
+// logLine keeps msg on one line. Messages carry file names, tags, labels and
+// error text taken from evidence, and a line break in one of them would let
+// that text start a new line that reads as a log entry of its own.
+func logLine(msg string) string {
+	return logLineBreaks.Replace(msg)
 }
 
 func (a *App) logInfo(msg string)  { a.logWrite("INFO", msg) }
@@ -770,6 +786,15 @@ func (a *App) QueryEvents(req QueryRequest) (*QueryResponse, error) {
 	}, nil
 }
 
+// Time limits for statements that carry an advanced search clause. A grid
+// page or a histogram that has not answered in five minutes is not going to
+// be read; an export of a large result takes longer, so its limit is an hour.
+// They are variables so tests can shorten them.
+var (
+	advancedSearchTimeout = 5 * time.Minute
+	advancedExportTimeout = time.Hour
+)
+
 // AdvancedSearch executes a raw WHERE clause query with pagination.
 // Returns the same result format as QueryEvents, and shares its grid request
 // slot.
@@ -794,22 +819,31 @@ func (a *App) AdvancedSearch(whereClause string, page, pageSize int) (*QueryResp
 	countSQL, countArgs := rq.BuildCount()
 	notesCountSQL, notesCountArgs := rq.BuildNotesCount()
 
-	totalCount, err := a.countCombinedContext(ctx, countSQL, countArgs, notesCountSQL, notesCountArgs)
+	// The clause is SQL the user typed, so every statement that carries it
+	// runs on the store's read-only path.
+	var totalCount int64
+	var events []*model.Event
+	stage := "count query"
+	err = a.store.ReadOnly(ctx, advancedSearchTimeout, func(r database.Reader) error {
+		evidence, err := r.Count(countSQL, countArgs)
+		if err != nil {
+			return fmt.Errorf("counting evidence: %w", err)
+		}
+		notes, err := r.Count(notesCountSQL, notesCountArgs)
+		if err != nil {
+			return fmt.Errorf("counting examiner notes: %w", err)
+		}
+		totalCount = evidence + notes
+		stage = "query"
+		events, err = r.Query(sqlStr, args)
+		return err
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errSuperseded
 		}
-		a.logError("Advanced search count error: " + err.Error())
-		return nil, fmt.Errorf("count query error: %w", err)
-	}
-
-	events, err := a.store.ExecuteQueryContext(ctx, sqlStr, args)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, errSuperseded
-		}
-		a.logError("Advanced search error: " + err.Error())
-		return nil, fmt.Errorf("query error: %w", err)
+		a.logError("Advanced search " + stage + " error: " + err.Error())
+		return nil, fmt.Errorf("%s error: %w", stage, err)
 	}
 
 	return &QueryResponse{
@@ -1046,7 +1080,18 @@ func (a *App) exportCSVTo(savePath string, req QueryRequest, status func(string)
 
 	status("Querying events...")
 
-	events, err := a.store.ExecuteQuery(sqlStr, args)
+	var events []*model.Event
+	var err error
+	if isAdvancedSearch(req) {
+		// SQL the user typed runs on the read-only path, as in AdvancedSearch.
+		err = a.store.ReadOnly(context.Background(), advancedExportTimeout, func(r database.Reader) error {
+			var err error
+			events, err = r.Query(sqlStr, args)
+			return err
+		})
+	} else {
+		events, err = a.store.ExecuteQuery(sqlStr, args)
+	}
 	if err != nil {
 		return "", fmt.Errorf("querying events: %w", err)
 	}
@@ -1257,7 +1302,18 @@ func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
 	}
 
 	// The store runs the same WHERE over evidence and over the projected notes.
-	dbBuckets, err := a.store.GetTimelineHistogramContext(ctx, whereClause, whereArgs, window)
+	// An advanced clause is SQL the user typed and runs on the read-only path.
+	var dbBuckets []database.TimelineBucket
+	var err error
+	if isAdvancedSearch(req) {
+		err = a.store.ReadOnly(ctx, advancedSearchTimeout, func(r database.Reader) error {
+			var err error
+			dbBuckets, err = r.Histogram(whereClause, whereArgs, window)
+			return err
+		})
+	} else {
+		dbBuckets, err = a.store.GetTimelineHistogramContext(ctx, whereClause, whereArgs, window)
+	}
 	if err != nil {
 		return nil, supersededOr(ctx, err)
 	}
@@ -1423,24 +1479,10 @@ func (a *App) DeleteSavedQuery(name string) error {
 
 // ConnectPostgres connects to an existing 4n6time PostgreSQL database.
 func (a *App) ConnectPostgres(host, port, dbName, user, password, sslMode string) (*DBInfo, error) {
-	if host == "" {
-		host = "localhost"
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return nil, err
 	}
-	if port == "" {
-		port = "5432"
-	}
-	if sslMode == "" {
-		sslMode = "disable"
-	}
-
-	u := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(user, password),
-		Host:     fmt.Sprintf("%s:%s", host, port),
-		Path:     dbName,
-		RawQuery: "sslmode=" + sslMode,
-	}
-	connStr := u.String()
 
 	// Open the new store first; the current database stays open if this fails.
 	// CancelPostgresConnect cancels the attempt through ctx.
@@ -1477,24 +1519,10 @@ func (a *App) CancelPostgresConnect() {
 
 // CreatePostgresDatabase creates the 4n6time schema on a PostgreSQL database and connects to it.
 func (a *App) CreatePostgresDatabase(host, port, dbName, user, password, sslMode string) (*DBInfo, error) {
-	if host == "" {
-		host = "localhost"
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return nil, err
 	}
-	if port == "" {
-		port = "5432"
-	}
-	if sslMode == "" {
-		sslMode = "disable"
-	}
-
-	u := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(user, password),
-		Host:     fmt.Sprintf("%s:%s", host, port),
-		Path:     dbName,
-		RawQuery: "sslmode=" + sslMode,
-	}
-	connStr := u.String()
 
 	// Open the new store first; the current database stays open if this fails.
 	// CancelPostgresConnect cancels the attempt through ctx; the schema
@@ -1530,24 +1558,10 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 		return "", fmt.Errorf("no SQLite database is open")
 	}
 
-	if host == "" {
-		host = "localhost"
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return "", err
 	}
-	if port == "" {
-		port = "5432"
-	}
-	if sslMode == "" {
-		sslMode = "disable"
-	}
-
-	u := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(user, password),
-		Host:     fmt.Sprintf("%s:%s", host, port),
-		Path:     dbName,
-		RawQuery: "sslmode=" + sslMode,
-	}
-	connStr := u.String()
 
 	pushStart := time.Now()
 	a.logInfo("Push to PostgreSQL started: " + database.MaskConnStr(connStr))

@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/cdtdelta/4n6time/internal/model"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -1031,6 +1033,40 @@ func (db *PostgresStore) GetTimelineHistogram(whereClause string, whereArgs []in
 // GetTimelineHistogramContext is GetTimelineHistogram under ctx.
 func (db *PostgresStore) GetTimelineHistogramContext(ctx context.Context, whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error) {
 	return runHistogram(ctx, db.conn, db.dialect, pgHistogramRange, whereClause, whereArgs, window)
+}
+
+// ReadOnly runs fn inside a READ ONLY transaction (see Store.ReadOnly). The
+// server refuses every write in it, including one made by a function the SQL
+// calls, and refuses to switch the transaction to read-write once a statement
+// has run. SET LOCAL statement_timeout makes the server stop a statement at
+// the limit even if the cancel request from this side is lost.
+//
+// A read-only transaction does not stop a function that acts outside the
+// database's tables, such as pg_sleep or pg_terminate_backend. The login role
+// decides which of those can be called, so the role should not be a superuser.
+func (db *PostgresStore) ReadOnly(ctx context.Context, timeout time.Duration, fn func(Reader) error) error {
+	limited, cancel := readOnlyContext(ctx, timeout)
+	defer cancel()
+	tx, err := db.conn.BeginTx(limited, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("starting read-only transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if timeout > 0 {
+		// SET takes no parameters; the value is an integer formatted here.
+		if _, err := tx.ExecContext(limited, fmt.Sprintf("SET LOCAL statement_timeout = %d", timeout.Milliseconds())); err != nil {
+			return fmt.Errorf("setting statement timeout: %w", err)
+		}
+	}
+	err = fn(&reader{ctx: limited, q: tx, dialect: db.dialect, rangeExpr: pgHistogramRange})
+	return readOnlyResult(ctx, limited, timeout, err)
+}
+
+// isPGStatementTimeout reports whether err is the server stopping a statement
+// at statement_timeout (SQLSTATE 57014, query_canceled).
+func isPGStatementTimeout(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "57014"
 }
 
 // pgScanEvents converts sql.Rows into a slice of Event pointers using

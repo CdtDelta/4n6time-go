@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/database"
 	"github.com/cdtdelta/4n6time/internal/eztoolparser"
@@ -70,6 +71,9 @@ func (m *mockStore) GetTimelineHistogram(_ string, _ []interface{}, _ *database.
 }
 func (m *mockStore) GetTimelineHistogramContext(_ context.Context, _ string, _ []interface{}, _ *database.HistogramWindow) ([]database.TimelineBucket, error) {
 	return nil, nil
+}
+func (m *mockStore) ReadOnly(_ context.Context, _ time.Duration, _ func(database.Reader) error) error {
+	return nil
 }
 func (m *mockStore) GetSavedQueries() ([]database.SavedQuery, error)     { return nil, nil }
 func (m *mockStore) SaveQuery(_ string, _ string) error                  { return nil }

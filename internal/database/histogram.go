@@ -27,7 +27,7 @@ import (
 // are dropped, not clamped to an edge.
 //
 // Every query runs under ctx, so a superseded histogram stops early.
-func runHistogram(ctx context.Context, conn *sql.DB, d Dialect, rangeExpr, whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error) {
+func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error) {
 	sources := []string{"log2timeline", query.NotesSource(d)}
 
 	var minDate, maxDate string
@@ -114,7 +114,7 @@ func histogramBucketKey(dt, format string) string {
 }
 
 // histogramCounts runs one grouped bucket query and returns count by bucket.
-func histogramCounts(ctx context.Context, conn *sql.DB, histSQL string, args []interface{}) (map[string]int64, error) {
+func histogramCounts(ctx context.Context, conn sqlQuerier, histSQL string, args []interface{}) (map[string]int64, error) {
 	rows, err := conn.QueryContext(ctx, histSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("histogram query: %w", err)

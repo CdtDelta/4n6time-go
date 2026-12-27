@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 
@@ -24,6 +26,11 @@ type SQLiteStore struct {
 	path    string
 	conn    *sql.DB
 	dialect Dialect
+
+	// roConn is the read-only connection pool ReadOnly uses, opened on first
+	// use (see readOnlyConn).
+	roMu   sync.Mutex
+	roConn *sql.DB
 }
 
 // OpenSQLite opens an existing 4n6time SQLite database.
@@ -174,10 +181,55 @@ func CreateSQLite(path string, indexFields []string) (*SQLiteStore, error) {
 
 // Close closes the database connection.
 func (db *SQLiteStore) Close() error {
+	db.roMu.Lock()
+	if db.roConn != nil {
+		db.roConn.Close()
+		db.roConn = nil
+	}
+	db.roMu.Unlock()
 	if db.conn != nil {
 		return db.conn.Close()
 	}
 	return nil
+}
+
+// readOnlyConn returns the pool of read-only connections to the database
+// file, opening it on first use. mode=ro opens the file read-only, so no
+// statement on these connections can write to it. query_only is a second
+// switch on the same connections: it also refuses writes to a database a
+// statement might attach.
+func (db *SQLiteStore) readOnlyConn() (*sql.DB, error) {
+	db.roMu.Lock()
+	defer db.roMu.Unlock()
+	if db.roConn != nil {
+		return db.roConn, nil
+	}
+	uri, err := sqliteFileURI(db.path)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := sql.Open(db.dialect.DriverName(), uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("opening read-only connection: %w", err)
+	}
+	if err := conn.Ping(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("opening read-only connection: %w", err)
+	}
+	db.roConn = conn
+	return conn, nil
+}
+
+// ReadOnly runs fn against the read-only connections (see Store.ReadOnly).
+func (db *SQLiteStore) ReadOnly(ctx context.Context, timeout time.Duration, fn func(Reader) error) error {
+	conn, err := db.readOnlyConn()
+	if err != nil {
+		return err
+	}
+	limited, cancel := readOnlyContext(ctx, timeout)
+	defer cancel()
+	err = fn(&reader{ctx: limited, q: conn, dialect: db.dialect, rangeExpr: sqliteHistogramRange})
+	return readOnlyResult(ctx, limited, timeout, err)
 }
 
 // Path returns the file path of the database.
@@ -946,6 +998,9 @@ func (db *SQLiteStore) ExecuteCountQueryContext(ctx context.Context, sqlStr stri
 	return count, nil
 }
 
+// sqliteHistogramRange is the SELECT list for the histogram's date range.
+const sqliteHistogramRange = "MIN(datetime), MAX(datetime)"
+
 // GetTimelineHistogram returns evidence and examiner note counts bucketed by
 // time interval (see runHistogram). whereClause includes the WHERE keyword if
 // non-empty and applies to both halves; whereArgs are its parameter values.
@@ -956,7 +1011,7 @@ func (db *SQLiteStore) GetTimelineHistogram(whereClause string, whereArgs []inte
 
 // GetTimelineHistogramContext is GetTimelineHistogram under ctx.
 func (db *SQLiteStore) GetTimelineHistogramContext(ctx context.Context, whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error) {
-	return runHistogram(ctx, db.conn, db.dialect, "MIN(datetime), MAX(datetime)", whereClause, whereArgs, window)
+	return runHistogram(ctx, db.conn, db.dialect, sqliteHistogramRange, whereClause, whereArgs, window)
 }
 
 // scanFieldsOrderEvents scans rows in model.Fields column order (Pattern B),

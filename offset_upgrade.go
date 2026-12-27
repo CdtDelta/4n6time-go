@@ -2,33 +2,10 @@ package main
 
 import (
 	"fmt"
-	"net/url"
 	"time"
 
 	"github.com/cdtdelta/4n6time/internal/database"
 )
-
-// postgresConnStr builds a PostgreSQL connection string with the same
-// defaults and percent-encoding as ConnectPostgres and PushToPostgres.
-func postgresConnStr(host, port, dbName, user, password, sslMode string) string {
-	if host == "" {
-		host = "localhost"
-	}
-	if port == "" {
-		port = "5432"
-	}
-	if sslMode == "" {
-		sslMode = "disable"
-	}
-	u := &url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(user, password),
-		Host:     fmt.Sprintf("%s:%s", host, port),
-		Path:     dbName,
-		RawQuery: "sslmode=" + sslMode,
-	}
-	return u.String()
-}
 
 // NeedsOffsetUpgrade reports whether the open database's offset column is
 // still INT. The frontend calls it before an import into a connected
@@ -57,7 +34,10 @@ func (a *App) UpgradeOffsetColumn() error {
 // has a log2timeline table whose offset is INT. A target with no schema yet
 // returns false, because push creates it with the new DDL.
 func (a *App) CheckPushTargetOffset(host, port, dbName, user, password, sslMode string) (bool, error) {
-	connStr := postgresConnStr(host, port, dbName, user, password, sslMode)
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return false, err
+	}
 	needs, err := database.PostgresOffsetNeedsUpgrade(connStr)
 	if err != nil {
 		a.logError("Push target offset check failed for " + database.MaskConnStr(connStr) + ": " + err.Error())
@@ -69,7 +49,10 @@ func (a *App) CheckPushTargetOffset(host, port, dbName, user, password, sslMode 
 // UpgradePushTargetOffset widens the offset column of the Push to PostgreSQL
 // target before the push runs.
 func (a *App) UpgradePushTargetOffset(host, port, dbName, user, password, sslMode string) error {
-	connStr := postgresConnStr(host, port, dbName, user, password, sslMode)
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return err
+	}
 	return a.runOffsetUpgrade(database.MaskConnStr(connStr), func() error {
 		return database.UpgradePostgresOffset(connStr)
 	})
