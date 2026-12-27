@@ -23,6 +23,7 @@ All notable changes to 4n6time-go are documented in this file.
 - The automated build now runs the tests on SQLite and PostgreSQL before it builds, and a release needs them to pass. A separate check runs `govulncheck` and `npm audit` on every change and weekly.
 - A new parity test runs the same requests on SQLite and PostgreSQL and fails on any difference that is not already written down.
 - Vite 5 to 8. `npm audit` reported 10 advisories before (1 critical, 5 high) and reports none now.
+- pgx 5.9.1 to 5.14.1 and golang.org/x/text 0.35 to 0.45, plus the other golang.org/x modules. The new `govulncheck` check found three known vulnerabilities reachable from 4n6time in the old versions (GO-2026-5004 in pgx, GO-2026-5970 and GO-2026-6629 in x/text).
 - `frontend/node_modules` and the built frontend are no longer stored in the repository. After pulling, run `npm ci` in `frontend/` once, or let `wails build` do it.
 
 ## v0.19.2 (2026-12-27)
