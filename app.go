@@ -409,6 +409,7 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 	if info != nil {
 		info.ImportedEvents = total
 		info.ImportUnparseable = res.Unparseable
+		info.ImportWarning = res.Warning
 		a.logMu.Lock()
 		info.ImportLogEnabled = a.logEnabled
 		a.logMu.Unlock()
@@ -1942,6 +1943,9 @@ type DBInfo struct {
 	// They are not omitted when zero, so the frontend always sees a number.
 	ImportedEvents    int `json:"importedEvents"`
 	ImportUnparseable int `json:"importUnparseable"`
+	// ImportWarning is a message about the events that import added, such as
+	// times that are not in UTC. Empty when there is nothing to say.
+	ImportWarning string `json:"importWarning"`
 	// ImportLogEnabled reports whether logging was on when the import ran, so
 	// the notice can say whether the log holds the skipped values.
 	ImportLogEnabled bool `json:"importLogEnabled"`

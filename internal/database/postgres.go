@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 
@@ -14,9 +15,9 @@ import (
 )
 
 // validTimestampRe matches datetime strings in YYYY-MM-DD HH:MM:SS or
-// YYYY-MM-DDTHH:MM:SS format (with optional fractional seconds/timezone suffix).
-// Anything that doesn't match this pattern cannot be a valid PostgreSQL TIMESTAMP.
-var validTimestampRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}`)
+// YYYY-MM-DDTHH:MM:SS format (with optional fractional seconds), capturing the date
+// and the time. Anything that doesn't match cannot be a valid PostgreSQL TIMESTAMP.
+var validTimestampRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?`)
 
 // pgSanitizeString strips null bytes (0x00) from a string. SQLite stores these
 // fine but PostgreSQL rejects them with "invalid byte sequence for encoding UTF8".
@@ -28,22 +29,36 @@ func pgSanitizeString(s string) string {
 }
 
 // pgSanitizeDatetime returns the datetime string if it is a valid timestamp
-// for PostgreSQL, or nil (SQL NULL) if it is empty, a zero sentinel, or
-// otherwise unparseable. SQLite stores datetime as TEXT and can contain values
+// for PostgreSQL, or nil (SQL NULL) if it is empty, a zero sentinel, an
+// impossible date such as February 31, or otherwise unparseable. One rejected
+// value would fail the whole import. Text after the seconds, such as a zone, is
+// dropped, since TIMESTAMP ignores it or rejects it. SQLite stores datetime as TEXT and can contain values
 // like "", "0000-00-00 00:00:00", or "Not a time" that PostgreSQL rejects.
 func pgSanitizeDatetime(s string) interface{} {
 	s = pgSanitizeString(s)
 	if s == "" {
 		return nil
 	}
-	if !validTimestampRe.MatchString(s) {
+	m := validTimestampRe.FindStringSubmatch(s)
+	if m == nil {
 		return nil
 	}
 	// Year 0000 is out of range for PostgreSQL TIMESTAMP
 	if s[:4] == "0000" {
 		return nil
 	}
-	return s
+	if _, err := time.Parse("2006-01-02", m[1]); err != nil {
+		return nil
+	}
+	// PostgreSQL also accepts a 60th second and 24:00:00.
+	clock := m[2]
+	if clock[6:] == "60" {
+		clock = clock[:6] + "59"
+	}
+	if _, err := time.Parse("15:04:05", clock); err != nil && m[0][11:] != "24:00:00" {
+		return nil
+	}
+	return m[0]
 }
 
 // PostgresStore manages all PostgreSQL operations for a 4n6time database.

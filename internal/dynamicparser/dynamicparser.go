@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 )
@@ -173,6 +174,7 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 
 	// Track which columns are mapped
 	mapped := make(map[int]bool)
+	converted := false
 
 	for _, cm := range colMap {
 		if cm.index >= len(row) {
@@ -183,7 +185,7 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 
 		switch cm.fieldName {
 		case "datetime":
-			e.Datetime = normalizeDatetime(val)
+			e.Datetime, converted = normalizeDatetime(val)
 		case "type":
 			e.Type = val
 			if e.MACB == "" {
@@ -232,6 +234,12 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 		}
 	}
 
+	// normalizeDatetime converts a datetime with an offset to UTC, so a zone
+	// column naming the original zone no longer describes it.
+	if converted {
+		e.Timezone = "UTC"
+	}
+
 	// Set defaults
 	if e.Timezone == "" {
 		e.Timezone = "UTC"
@@ -255,8 +263,32 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 	return e
 }
 
-// normalizeDatetime converts various datetime formats to "YYYY-MM-DD HH:MM:SS".
-func normalizeDatetime(dt string) string {
+// offsetDatetimeLayouts are the datetime forms that carry a UTC offset. Parsing
+// also accepts fractional seconds after the seconds.
+var offsetDatetimeLayouts = []string{
+	"2006-01-02T15:04:05Z07:00", // psort's dynamic output
+	"2006-01-02 15:04:05Z07:00",
+	"2006-01-02 15:04:05 Z07:00",
+	"2006-01-02T15:04:05Z0700",
+	"2006-01-02 15:04:05Z0700",
+	"2006-01-02 15:04:05 Z0700",
+}
+
+// normalizeDatetime converts various datetime formats to "YYYY-MM-DD HH:MM:SS"
+// in UTC. converted reports whether a non-zero UTC offset was applied, as psort
+// writes with --output_time_zone. A value without an offset is taken as is.
+func normalizeDatetime(dt string) (normalized string, converted bool) {
+	for _, layout := range offsetDatetimeLayouts {
+		if t, err := time.Parse(layout, dt); err == nil {
+			_, offset := t.Zone()
+			return t.UTC().Format("2006-01-02 15:04:05"), offset != 0
+		}
+	}
+	return trimDatetime(dt), false
+}
+
+// trimDatetime reshapes a datetime with no usable UTC offset.
+func trimDatetime(dt string) string {
 	if dt == "" || dt == "-" || dt == "0000-00-00T00:00:00+00:00" {
 		return ""
 	}

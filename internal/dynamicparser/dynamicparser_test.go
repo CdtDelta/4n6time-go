@@ -227,7 +227,7 @@ func TestReadEvents_DatetimeNormalization(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := normalizeDatetime(tt.input)
+		got, _ := normalizeDatetime(tt.input)
 		if got != tt.want {
 			t.Errorf("normalizeDatetime(%q) = %q, want %q", tt.input, got, tt.want)
 		}

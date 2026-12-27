@@ -156,7 +156,8 @@ func parseTLNLine(parts []string, fieldCount int) (*model.Event, error) {
 		return nil, fmt.Errorf("invalid timestamp: %s", parts[0])
 	}
 
-	if epoch > 0 {
+	// Zero means no time; negative values are real dates before 1970.
+	if epoch != 0 {
 		t := time.Unix(epoch, 0).UTC()
 		e.Datetime = t.Format("2006-01-02 15:04:05")
 	} else {

@@ -138,6 +138,7 @@ export namespace main {
 	    maxDate: string;
 	    importedEvents: number;
 	    importUnparseable: number;
+	    importWarning: string;
 	    importLogEnabled: boolean;
 	    offsetNeedsUpgrade: boolean;
 	
@@ -154,6 +155,7 @@ export namespace main {
 	        this.maxDate = source["maxDate"];
 	        this.importedEvents = source["importedEvents"];
 	        this.importUnparseable = source["importUnparseable"];
+	        this.importWarning = source["importWarning"];
 	        this.importLogEnabled = source["importLogEnabled"];
 	        this.offsetNeedsUpgrade = source["offsetNeedsUpgrade"];
 	    }

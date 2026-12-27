@@ -217,10 +217,7 @@ func mapRawPlasoFields(e *model.Event, raw map[string]interface{}) {
 	e.Offset = interfaceToInt64(raw["offset"])
 
 	// Tag
-	e.Tag = getStr(raw, "tag")
-	if e.Tag == "" {
-		e.Tag = extractTagList(raw["tag_list"])
-	}
+	e.Tag = extractTag(raw)
 }
 
 // mapPsortFields handles the psort json_line output format.
@@ -229,7 +226,13 @@ func mapPsortFields(e *model.Event, raw map[string]interface{}) {
 	// Datetime: prefer "datetime" string, fall back to converting timestamp
 	e.Datetime = getStr(raw, "datetime")
 	if e.Datetime == "" && raw["timestamp"] != nil {
-		e.Datetime = convertTimestamp(raw["timestamp"])
+		if raw["timestamp"] == float64(0) && isUnsetTimestampDesc(getStr(raw, "timestamp_desc")) {
+			// Plaso releases without a date_time object on events mark an
+			// unset time only by its description.
+			e.Datetime = notATime
+		} else {
+			e.Datetime = convertTimestamp(raw["timestamp"])
+		}
 	}
 	// Normalize ISO format to space-separated for consistency with CSV imports
 	e.Datetime = normalizeDatetime(e.Datetime)
@@ -307,10 +310,7 @@ func mapPsortFields(e *model.Event, raw map[string]interface{}) {
 	e.Offset = interfaceToInt64(raw["offset"])
 
 	// Tag
-	e.Tag = getStr(raw, "tag")
-	if e.Tag == "" {
-		e.Tag = extractTagList(raw["tag_list"])
-	}
+	e.Tag = extractTag(raw)
 }
 
 // notATime is stored for events that carry no usable date and time.
@@ -491,6 +491,12 @@ func jsonNumber(v interface{}) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// isUnsetTimestampDesc reports whether a timestamp_desc says the event has no
+// time of its own.
+func isUnsetTimestampDesc(desc string) bool {
+	return strings.EqualFold(desc, notATime) || strings.EqualFold(desc, "Not set")
 }
 
 // convertTimestamp converts a psort-format timestamp (Unix epoch microseconds) to datetime string.
@@ -704,6 +710,18 @@ var knownFields = map[string]bool{
 	"__container_type__": true, "__type__": true,
 	// Nested objects (skip as extras)
 	"pathspec": true,
+}
+
+// extractTag returns an event's tag: a plain string, the labels of the
+// event_tag object psort's json_line output writes, or a tag_list.
+func extractTag(raw map[string]interface{}) string {
+	if tagObj, ok := raw["tag"].(map[string]interface{}); ok {
+		return extractTagList(tagObj["labels"])
+	}
+	if tag := getStr(raw, "tag"); tag != "" {
+		return tag
+	}
+	return extractTagList(raw["tag_list"])
 }
 
 // extractTagList converts a tag_list interface to a comma-separated string.

@@ -314,3 +314,14 @@ func TestMapTimestampDescToMACB(t *testing.T) {
 		}
 	}
 }
+
+func TestReadEvents_BeforeEpoch(t *testing.T) {
+	path := writeTempFile(t, "Time|Source|Host|User|Description\n-86400|FILE|HOST1|admin|old event\n")
+	result, err := ReadEvents(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Events[0].Datetime; got != "1969-12-31 00:00:00" {
+		t.Errorf("datetime = %q, want 1969-12-31 00:00:00", got)
+	}
+}
