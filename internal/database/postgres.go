@@ -512,6 +512,12 @@ func (db *PostgresStore) createSchema(ctx context.Context, indexFields []string)
 		return fmt.Errorf("creating examiner_notes table: %w", err)
 	}
 
+	// Tab sessions table: the first close of a new database saves its tabs
+	_, err = tx.Exec(db.dialect.CreateTabSessionsTableSQL())
+	if err != nil {
+		return fmt.Errorf("creating l2t_tab_sessions table: %w", err)
+	}
+
 	// Import provenance: adds import_id to a pre-provenance log2timeline table,
 	// then creates l2t_imports and the import_id index. Must run before any
 	// index that depends on the column.
