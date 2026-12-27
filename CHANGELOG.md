@@ -2,7 +2,7 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
-## v0.20.0 (unreleased)
+## v0.20.0 (2026-12-27)
 
 ### Security
 
