@@ -464,6 +464,22 @@ func TestValidateRawWhere(t *testing.T) {
 		{"block comment quote bypass", "1=1 /* ' */ ; DROP TABLE log2timeline", "comments are not permitted"},
 		{"trailing line comment", "source = 'FILE' --", "comments are not permitted"},
 		{"semicolon after escaped quote closes literal", "desc = 'it''s'; DROP TABLE log2timeline", "semicolons are not permitted"},
+		// A single quote inside a double-quoted name must not open a literal.
+		{"single quote in double-quoted name", `"x'" = 'q' OR 1=1; DELETE FROM log2timeline; --'`, "semicolons are not permitted"},
+		{"single quote in backtick name", "`x'` = 'q' OR 1=1; DELETE FROM log2timeline; --'", "semicolons are not permitted"},
+		{"single quote in bracket name", "[x'] = 'q' OR 1=1; DELETE FROM log2timeline; --'", "semicolons are not permitted"},
+		{"semicolon inside double-quoted name", `"a;b" = 1`, ""},
+		{"escaped double quote in name", `"a""b;c" = 1`, ""},
+		{"double-quoted reserved word", `"desc" LIKE '%x%' AND "user" = 'bob'`, ""},
+		{"unclosed single quote", "desc = 'abc", "unclosed ' quote"},
+		{"unclosed double quote", `"desc = 1`, `unclosed " quote`},
+		{"unclosed bracket", "[desc = 1", "unclosed ["},
+		{"NUL", "1=1\x00", "NUL characters"},
+		{"balanced parentheses", "(host = 'a' OR host = 'b') AND (source = 'FILE')", ""},
+		{"parenthesis inside literal", "desc = 'a)b(' AND host = 'a'", ""},
+		{"close before open", "1=1) OR (1=1", "unbalanced parentheses"},
+		{"unclosed parenthesis", "(host = 'a'", "unbalanced parentheses"},
+		{"backslash path in literal", `filename LIKE '%C:\Users\bob%'`, ""},
 	}
 
 	for _, tt := range tests {

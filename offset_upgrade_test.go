@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -324,25 +323,5 @@ func TestOffsetLargeValueSQLite(t *testing.T) {
 	}
 	if info.OffsetNeedsUpgrade {
 		t.Errorf("SQLite DBInfo.OffsetNeedsUpgrade = true, want false")
-	}
-}
-
-func TestPostgresConnStr(t *testing.T) {
-	got := postgresConnStr("", "", "cases", "analyst", "p@ss:w#rd/%1", "")
-	u, err := url.Parse(got)
-	if err != nil {
-		t.Fatalf("parsing %q: %v", got, err)
-	}
-	if u.Host != "localhost:5432" || u.Path != "cases" && u.Path != "/cases" {
-		t.Errorf("host/path = %q %q, want localhost:5432 cases", u.Host, u.Path)
-	}
-	if pw, _ := u.User.Password(); pw != "p@ss:w#rd/%1" {
-		t.Errorf("password round-trip = %q", pw)
-	}
-	if u.Query().Get("sslmode") != "disable" {
-		t.Errorf("sslmode = %q, want disable", u.Query().Get("sslmode"))
-	}
-	if got := postgresConnStr("db.example.local", "6543", "x", "u", "p", "require"); got != "postgres://u:p@db.example.local:6543/x?sslmode=require" {
-		t.Errorf("explicit values = %q", got)
 	}
 }

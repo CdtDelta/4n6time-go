@@ -37,7 +37,7 @@ Forensic timeline analysis tool, rewritten from Python to Go. Desktop applicatio
 - Push SQLite data to a PostgreSQL server for sharing with a team
 - Saved queries (stored in the database file)
 - Column visibility toggle (show/hide any of the 24+ columns)
-- Export filtered results to CSV (in advanced search mode, the export matches the grid exactly)
+- Export filtered results to CSV (in advanced search mode, the export matches the grid exactly). Exports are formula-safe by default: text a spreadsheet would run as a formula is written with a leading `'`, and the setting can be turned off in Tools > Settings
 - 11 UI themes (Forensic Dark, Classic Dark, High Contrast, Light, Solarized, Monokai, Dracula, Nord, Gruvbox, Matrix, Forensic Blue)
 - Built-in logging system for troubleshooting (Help > Logging)
 - Built-in user guide (no internet required)
@@ -147,7 +147,9 @@ datetime BETWEEN '2025-01-01' AND '2025-06-01'
 
 Click the **?** button to see all available field names and operators. Advanced queries can be saved and loaded from the Saved Queries panel. On PostgreSQL, the reserved words `desc`, `user`, and `offset` are auto-quoted.
 
-Semicolons and SQL comments (`--`, `/*`) are not permitted in an advanced search clause and are rejected with an error before the query runs. They are allowed inside quoted string values (for example `desc LIKE '%a;b%'`). Export CSV in advanced mode exports exactly the rows shown in the grid.
+Semicolons and SQL comments (`--`, `/*`) are not permitted in an advanced search clause and are rejected with an error before the query runs, as are unclosed quotes and unmatched parentheses. They are allowed inside quoted string values (for example `desc LIKE '%a;b%'`). Export CSV in advanced mode exports exactly the rows shown in the grid.
+
+An advanced search can only read: it runs on a read-only connection (SQLite) or in a read-only transaction (PostgreSQL), so no clause can change or delete data. A search that has not answered after 5 minutes is stopped; an advanced export is given 1 hour. On PostgreSQL a clause can still call server functions the login role may call, so connect with an ordinary role, not a superuser.
 
 ### Bulk Editing
 
@@ -224,6 +226,7 @@ The datetime column is second precision, like every other format. The full-preci
 
 1. Click **PostgreSQL** on the welcome screen to open the connection dialog
 2. Enter connection details: host, port, database name, username, password, and SSL mode
+   - **SSL Mode** starts on `prefer` (encrypt when the server offers TLS). `disable` never encrypts, `require` always does, and `verify-ca` and `verify-full` also check the server's certificate against the system's trusted certificates. For a server on another machine use `require` or stricter; the dialog warns when the chosen mode can send the password and evidence unencrypted
 3. Click **Connect** to connect to an existing database, or **Create & Connect** to create the schema on an empty database
    - An attempt gives up after 10 seconds if the server does not answer, and **Cancel** stops an attempt in progress. A failure is explained in the dialog, with the raw error beneath, so you can fix the settings and try again
    - **Reset** (under SSL Mode) restores every field to its starting value. The password is cleared whenever the dialog closes

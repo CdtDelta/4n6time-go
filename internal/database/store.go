@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 )
@@ -53,6 +54,15 @@ type Store interface {
 	// returns an error and the caller checks ctx.Err().
 	ExecuteQueryContext(ctx context.Context, sql string, args []interface{}) ([]*model.Event, error)
 	ExecuteCountQueryContext(ctx context.Context, sql string, args []interface{}) (int64, error)
+
+	// ReadOnly runs fn with a Reader whose statements cannot change the
+	// database, however the SQL is written: a read-only connection on SQLite,
+	// and a READ ONLY transaction on PostgreSQL. Every statement that carries
+	// text the user typed as SQL (an advanced search clause) runs here.
+	// timeout, when above zero, stops a statement that runs longer and makes
+	// ReadOnly return an error wrapping ErrReadOnlyTimeout. Cancelling ctx
+	// stops the running statement, as in the Context variants above.
+	ReadOnly(ctx context.Context, timeout time.Duration, fn func(Reader) error) error
 
 	// Metadata and filters
 	GetDistinctValues(field string) (map[string]int64, error)

@@ -9,20 +9,27 @@ import (
 
 const testdataDir = "../../testdata"
 
-// testFile returns the absolute path to a testdata file.
-func testFile(name string) string {
-	return filepath.Join(testdataDir, name)
+// testFile returns the path to a testdata file. testdata/ holds real tool
+// output and is not in the repository, so the test is skipped when the file is
+// not there (a fresh clone, CI).
+func testFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(testdataDir, name)
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("testdata file %s is not present; skipping", name)
+	}
+	return path
 }
 
 // --- Tool Detection Tests ---
 
 func TestDetectEvtxECmd(t *testing.T) {
-	err := ValidateFile(testFile("evtxcmd_application.csv"))
+	err := ValidateFile(testFile(t, "evtxcmd_application.csv"))
 	if err != nil {
 		t.Fatalf("expected EvtxECmd to be recognized: %v", err)
 	}
 
-	res, err := ReadEvents(testFile("evtxcmd_application.csv"), nil)
+	res, err := ReadEvents(testFile(t, "evtxcmd_application.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -32,7 +39,7 @@ func TestDetectEvtxECmd(t *testing.T) {
 }
 
 func TestDetectPECmd(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320204231_PECmd_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320204231_PECmd_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -42,7 +49,7 @@ func TestDetectPECmd(t *testing.T) {
 }
 
 func TestDetectLECmd(t *testing.T) {
-	res, err := ReadEvents(testFile("lecmd_1060393143_html_lnk.csv"), nil)
+	res, err := ReadEvents(testFile(t, "lecmd_1060393143_html_lnk.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -52,7 +59,7 @@ func TestDetectLECmd(t *testing.T) {
 }
 
 func TestDetectJLECmdAutomatic(t *testing.T) {
-	res, err := ReadEvents(testFile("jmplst_testing_sample_AutomaticDestinations.csv"), nil)
+	res, err := ReadEvents(testFile(t, "jmplst_testing_sample_AutomaticDestinations.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -62,7 +69,7 @@ func TestDetectJLECmdAutomatic(t *testing.T) {
 }
 
 func TestDetectJLECmdCustom(t *testing.T) {
-	res, err := ReadEvents(testFile("jmplst_testing_sample_CustomDestinations.csv"), nil)
+	res, err := ReadEvents(testFile(t, "jmplst_testing_sample_CustomDestinations.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -72,7 +79,7 @@ func TestDetectJLECmdCustom(t *testing.T) {
 }
 
 func TestDetectAmcacheUnassociatedFiles(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_UnassociatedFileEntries.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_UnassociatedFileEntries.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -82,7 +89,7 @@ func TestDetectAmcacheUnassociatedFiles(t *testing.T) {
 }
 
 func TestDetectAmcacheDeviceContainers(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DeviceContainers.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DeviceContainers.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -92,7 +99,7 @@ func TestDetectAmcacheDeviceContainers(t *testing.T) {
 }
 
 func TestDetectAmcacheDevicePnps(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DevicePnps.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DevicePnps.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -102,7 +109,7 @@ func TestDetectAmcacheDevicePnps(t *testing.T) {
 }
 
 func TestDetectAmcacheDriveBinaries(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DriveBinaries.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DriveBinaries.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -112,7 +119,7 @@ func TestDetectAmcacheDriveBinaries(t *testing.T) {
 }
 
 func TestDetectAmcacheDriverPackages(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DriverPackages.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DriverPackages.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -122,7 +129,7 @@ func TestDetectAmcacheDriverPackages(t *testing.T) {
 }
 
 func TestDetectAmcacheShortCuts(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_ShortCuts.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_ShortCuts.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -132,7 +139,7 @@ func TestDetectAmcacheShortCuts(t *testing.T) {
 }
 
 func TestDetectSrumECmdAppTimeline(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_AppTimelineProvider_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_AppTimelineProvider_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -142,7 +149,7 @@ func TestDetectSrumECmdAppTimeline(t *testing.T) {
 }
 
 func TestDetectSrumECmdEnergyUsage(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_EnergyUsage_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_EnergyUsage_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -152,7 +159,7 @@ func TestDetectSrumECmdEnergyUsage(t *testing.T) {
 }
 
 func TestDetectSrumECmdNetworkConnections(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_NetworkConnections_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_NetworkConnections_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -162,7 +169,7 @@ func TestDetectSrumECmdNetworkConnections(t *testing.T) {
 }
 
 func TestDetectSrumECmdNetworkUsages(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_NetworkUsages_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_NetworkUsages_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -172,7 +179,7 @@ func TestDetectSrumECmdNetworkUsages(t *testing.T) {
 }
 
 func TestDetectSrumECmdPushNotifications(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_PushNotifications_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_PushNotifications_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -182,7 +189,7 @@ func TestDetectSrumECmdPushNotifications(t *testing.T) {
 }
 
 func TestDetectSrumECmdVfuprov(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_vfuprov_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_vfuprov_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -192,7 +199,7 @@ func TestDetectSrumECmdVfuprov(t *testing.T) {
 }
 
 func TestDetectMFTECmdMFT(t *testing.T) {
-	res, err := ReadEvents(testFile("mftecmd_sample.csv"), nil)
+	res, err := ReadEvents(testFile(t, "mftecmd_sample.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -202,7 +209,7 @@ func TestDetectMFTECmdMFT(t *testing.T) {
 }
 
 func TestDetectSBECmd(t *testing.T) {
-	res, err := ReadEvents(testFile("SBECmd_usrClass.csv"), nil)
+	res, err := ReadEvents(testFile(t, "SBECmd_usrClass.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -283,7 +290,7 @@ func TestMFTECmdBootReadEventsZeroEvents(t *testing.T) {
 // --- Multi-Timestamp Expansion ---
 
 func TestPECmdMultiTimestampExpansion(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320204231_PECmd_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320204231_PECmd_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -384,7 +391,7 @@ func TestDeriveMACB(t *testing.T) {
 // --- Field Mapping Tests ---
 
 func TestEvtxECmdFieldMapping(t *testing.T) {
-	res, err := ReadEvents(testFile("evtxcmd_application.csv"), nil)
+	res, err := ReadEvents(testFile(t, "evtxcmd_application.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -420,7 +427,7 @@ func TestEvtxECmdFieldMapping(t *testing.T) {
 }
 
 func TestPECmdFieldMapping(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320204231_PECmd_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320204231_PECmd_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -450,7 +457,7 @@ func TestPECmdFieldMapping(t *testing.T) {
 }
 
 func TestMFTECmdFieldMapping(t *testing.T) {
-	res, err := ReadEvents(testFile("mftecmd_sample.csv"), nil)
+	res, err := ReadEvents(testFile(t, "mftecmd_sample.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -479,7 +486,7 @@ func TestMFTECmdFieldMapping(t *testing.T) {
 }
 
 func TestSBECmdFieldMapping(t *testing.T) {
-	res, err := ReadEvents(testFile("SBECmd_usrClass.csv"), nil)
+	res, err := ReadEvents(testFile(t, "SBECmd_usrClass.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -515,12 +522,12 @@ func TestBOMHandling(t *testing.T) {
 
 	for _, bf := range bomFiles {
 		t.Run(bf.file, func(t *testing.T) {
-			err := ValidateFile(testFile(bf.file))
+			err := ValidateFile(testFile(t, bf.file))
 			if err != nil {
 				t.Errorf("ValidateFile failed for BOM file %s: %v", bf.file, err)
 			}
 
-			res, err := ReadEvents(testFile(bf.file), nil)
+			res, err := ReadEvents(testFile(t, bf.file), nil)
 			if err != nil {
 				t.Errorf("ReadEvents failed for BOM file %s: %v", bf.file, err)
 				return
@@ -550,7 +557,7 @@ func TestValidateFileRejectsNonEZTool(t *testing.T) {
 }
 
 func TestValidateFileAcceptsEZTool(t *testing.T) {
-	err := ValidateFile(testFile("20260320204231_PECmd_Output.csv"))
+	err := ValidateFile(testFile(t, "20260320204231_PECmd_Output.csv"))
 	if err != nil {
 		t.Errorf("expected ValidateFile to accept PECmd CSV: %v", err)
 	}
@@ -563,7 +570,7 @@ func TestReadDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Copy a small EZ Tool file
-	src, err := os.ReadFile(testFile("amcache-testing_ShortCuts.csv"))
+	src, err := os.ReadFile(testFile(t, "amcache-testing_ShortCuts.csv"))
 	if err != nil {
 		t.Fatalf("failed to read source file: %v", err)
 	}
@@ -639,7 +646,7 @@ func TestNormalizeDatetime(t *testing.T) {
 // --- SrumECmd ExeTimestamp format ---
 
 func TestSrumExeTimestampFormat(t *testing.T) {
-	res, err := ReadEvents(testFile("20260320205219_SrumECmd_AppTimelineProvider_Output.csv"), nil)
+	res, err := ReadEvents(testFile(t, "20260320205219_SrumECmd_AppTimelineProvider_Output.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -667,7 +674,7 @@ func TestProgressCallback(t *testing.T) {
 
 	// Use a file with enough rows to trigger the callback (needs >10000 rows)
 	// evtxcmd_application.csv has ~14k rows
-	_, err := ReadEvents(testFile("evtxcmd_application.csv"), cb)
+	_, err := ReadEvents(testFile(t, "evtxcmd_application.csv"), cb)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -680,7 +687,7 @@ func TestProgressCallback(t *testing.T) {
 // --- Amcache subtype round-trip tests ---
 
 func TestAmcacheDeviceContainersRoundTrip(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DeviceContainers.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DeviceContainers.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -713,7 +720,7 @@ func TestAmcacheDeviceContainersRoundTrip(t *testing.T) {
 }
 
 func TestAmcacheDevicePnpsRoundTrip(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DevicePnps.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DevicePnps.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -744,7 +751,7 @@ func TestAmcacheDevicePnpsRoundTrip(t *testing.T) {
 }
 
 func TestAmcacheDriveBinariesRoundTrip(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DriveBinaries.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DriveBinaries.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -778,7 +785,7 @@ func TestAmcacheDriveBinariesRoundTrip(t *testing.T) {
 }
 
 func TestAmcacheDriverPackagesRoundTrip(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_DriverPackages.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_DriverPackages.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -815,7 +822,7 @@ func TestAmcacheDriverPackagesRoundTrip(t *testing.T) {
 }
 
 func TestAmcacheShortCutsRoundTrip(t *testing.T) {
-	res, err := ReadEvents(testFile("amcache-testing_ShortCuts.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_ShortCuts.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
@@ -1102,7 +1109,7 @@ func TestDetectAmcacheUnassociatedFileEntriesStillWorks(t *testing.T) {
 	// The existing testdata filename "amcache-testing_UnassociatedFileEntries.csv" contains
 	// "unassociated", so it must still resolve to ToolAmcacheUnassociatedFiles even though
 	// "unassociatedfileentries" contains "associatedfile" as a substring.
-	res, err := ReadEvents(testFile("amcache-testing_UnassociatedFileEntries.csv"), nil)
+	res, err := ReadEvents(testFile(t, "amcache-testing_UnassociatedFileEntries.csv"), nil)
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}

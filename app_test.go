@@ -133,7 +133,7 @@ func writeEventsCSV(t *testing.T, app *App, events []*model.Event) []byte {
 		t.Fatalf("reading import filenames: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "expected.csv")
-	if err := writeExportCSV(path, events, importFiles); err != nil {
+	if _, err := writeExportCSV(path, events, importFiles, exportOptions{FormulaSafe: app.GetFormulaSafeExport()}); err != nil {
 		t.Fatalf("writing expected CSV: %v", err)
 	}
 	data, err := os.ReadFile(path)

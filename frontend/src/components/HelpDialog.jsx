@@ -87,7 +87,11 @@ Field reference: Click the ? button next to the search bar to see all 30 availab
 
 PostgreSQL note: When connected to a PostgreSQL database, the columns desc, user, and offset are SQL reserved words. These are automatically double-quoted before execution, so you can use them as-is in your queries.
 
-Not permitted: Semicolons and SQL comments (-- and /*) are rejected with an error before the query runs, on both SQLite and PostgreSQL. A WHERE clause never needs them. They are allowed inside quoted string values, so desc LIKE '%a;b%' works.
+Not permitted: Semicolons and SQL comments (-- and /*) are rejected with an error before the query runs, on both SQLite and PostgreSQL. A WHERE clause never needs them. They are allowed inside quoted string values, so desc LIKE '%a;b%' works. A quote that is never closed and parentheses that do not match are rejected too.
+
+Read-only: An advanced search can only read. It runs on a read-only connection (SQLite) or in a read-only transaction (PostgreSQL), so no clause can change, add, or delete data, including one loaded from a saved query in a database someone else gave you.
+
+Time limit: An advanced search that has not answered after 5 minutes is stopped with an error. An advanced export is given 1 hour. On PostgreSQL a clause can still call server functions that the login role is allowed to call, so connect with an ordinary role, not a superuser.
 
 Saving advanced queries: Click the Save button (floppy disk icon) to save the current SQL query with a name. Saved advanced queries appear in the Saved Queries panel with a "SQL:" prefix. Loading a saved advanced query automatically switches to SQL mode.
 
@@ -268,7 +272,7 @@ Import section: The event detail panel has a read-only Import section with the l
 
 Filtering and pivoting: The filter panel's Import field filters to one import, and right-click an event to open an Import entry in the Search in new tab menu. The new tab's title shows the label, or the file name when there is no label.
 
-Export: The CSV export ends with an import_file column that names the file each event came from. It is empty for events from before v0.16.0. The internal import number is not exported.
+Export: The CSV export has an import_file column that names the file each event came from. It is empty for events from before v0.16.0. The internal import number is not exported.
 
 PostgreSQL: Push to PostgreSQL copies the import records, and each event stays attached to its import.
 
@@ -294,7 +298,9 @@ In simple mode, the export respects your current filters, search, date range, bo
 
 In advanced search (SQL) mode, the export contains exactly the rows shown in the grid: the same WHERE clause, the same tab base query, and the same examiner notes.
 
-Each row ends with an import_file column that names the file the event came from. It is empty for events from before v0.16.0.
+Columns: The first 23 columns are the event fields in their long-standing order. Column 24 is import_file, which names the file the event came from (empty for events from before v0.16.0). Columns 25 to 31, added in v0.20.0, are URL, record_number, event_identifier, event_type, source_name, user_sid, and computer_name. No earlier column moved.
+
+Formula-safe export: Spreadsheets treat a cell that starts with =, +, - or @ as a formula. Evidence text such as a file name, a command line, or a URL can start that way, and opening the export in Excel or LibreOffice would then run it. By default the export puts a single quote (') in front of such cells so they show as text. The message after the export says how many cells were changed. The number columns and the datetime format are not affected. If another tool reads the export and needs every cell exactly as stored, turn off "Formula-safe CSV export" in Tools > Settings.
 
 Dates are exported as UTC, in the form 2025-01-10T10:00:00Z, the same as the grid shows them.
 
@@ -314,7 +320,7 @@ High Contrast is designed for maximum readability. Light theme is available for 
     title: 'PostgreSQL Support',
     content: `4n6time can use a PostgreSQL server as an alternative to local SQLite databases. This is useful for team environments, larger datasets, or when you want centralized storage.
 
-Connecting: Click the PostgreSQL button on the welcome screen to open the connection dialog. Enter the host, port (default 5432), database name, username, and password. The SSL Mode list offers disable, prefer, and require, depending on your server configuration.
+Connecting: Click the PostgreSQL button on the welcome screen to open the connection dialog. Enter the host, port (default 5432), database name, username, and password. SSL Mode: The list starts on prefer, which encrypts the connection when the server offers TLS and still connects when it does not. disable never encrypts. require always encrypts but does not check who the server is. verify-ca also checks that the server's certificate comes from a trusted authority, and verify-full checks the host name as well; both use the system's trusted certificates. For a server on another machine, use require or stricter. The dialog warns when the chosen mode can send the password and the evidence unencrypted.
 
 Timeout: A connection attempt gives up after 10 seconds if the server does not answer, and the dialog says "Could not reach the PostgreSQL server (no response after 10 seconds)." A wrong port can look like a hang when a firewall silently drops the connection; check the host and port first. The PGCONNECT_TIMEOUT environment variable (in seconds) overrides the 10-second limit.
 

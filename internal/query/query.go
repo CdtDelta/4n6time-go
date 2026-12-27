@@ -532,50 +532,104 @@ func (rq *RawQuery) SetRawWhere(where string) {
 	rq.rawWhere = where
 }
 
-// ValidateRawWhere checks a raw advanced-search WHERE clause for unquoted
-// semicolons. The advanced search feature is a documented exception to
-// parameterized queries: the caller supplies a raw SQL fragment that is
-// injected directly into the WHERE clause of a SELECT. On PostgreSQL this is
-// safe because pgx's extended query protocol rejects multi-statement
-// execution. On SQLite it is not: modernc.org/sqlite falls back to executing
-// semicolon-separated statements sequentially when it detects a
-// multi-statement script, so an unquoted semicolon could close the
-// surrounding SELECT and append arbitrary DDL/DML. A semicolon inside a
-// single-quoted string literal is not a statement terminator and is allowed.
-// A doubled single quote inside a literal is an escaped quote, per standard
-// SQL.
+// ValidateRawWhere checks that a raw advanced-search WHERE clause is one
+// expression that cannot end the SELECT it is placed in. The advanced search
+// is a documented exception to parameterized queries: the caller supplies a
+// raw SQL fragment that goes into the WHERE clause as written.
 //
-// SQL comments (-- and /*) outside a literal are rejected outright. The
-// validator only tracks single-quoted literals, so a quote inside a comment
-// would flip its in-quote state and hide a later semicolon (for example
-// "1=1 --'" followed by a newline and "; DROP TABLE ..."). Rejecting comments
-// is simpler and safer than parsing them, and a filter clause never needs one.
+// This check is the second layer. The first is that every raw clause runs on
+// a read-only path (database.Store.ReadOnly), so a clause that got past this
+// check still could not change the database.
+//
+// modernc.org/sqlite runs semicolon-separated statements one after another,
+// so a semicolon outside a quoted region would close the SELECT and start a
+// new statement. To find the quoted regions the clause is read the way SQLite
+// reads it: 'string', "identifier", `identifier` and [identifier]. A doubled
+// closing quote inside the first three is an escaped quote. An earlier version
+// tracked single quotes only, so a single quote inside a double-quoted name
+// hid a later semicolon.
+//
+// Outside a quoted region the clause must not contain:
+//
+//   - a semicolon;
+//   - a comment (-- or /*), which would need its own parsing and which a
+//     filter never needs;
+//   - a NUL character;
+//   - a closing parenthesis with no opening one, or an opening one left
+//     unclosed. The clause is wrapped in parentheses and ANDed with a tab's
+//     base query, and unbalanced parentheses would let it leave that scope.
+//
+// A quoted region that never closes is rejected too.
+//
+// PostgreSQL has more string forms (E'...' with backslash escapes, dollar
+// quoting). They are not read here. There the extended query protocol refuses
+// more than one statement, and the read-only transaction refuses writes.
 func ValidateRawWhere(where string) error {
-	inQuote := false
 	runes := []rune(where)
+	depth := 0
 	for i := 0; i < len(runes); i++ {
-		switch runes[i] {
-		case '\'':
-			if inQuote && i+1 < len(runes) && runes[i+1] == '\'' {
-				i++ // escaped quote ('') inside a literal
-				continue
+		r := runes[i]
+		switch r {
+		case '\'', '"', '`':
+			end, ok := skipQuoted(runes, i, r)
+			if !ok {
+				return fmt.Errorf("unclosed %c quote in advanced search clause", r)
 			}
-			inQuote = !inQuote
+			i = end
+		case '[':
+			end := -1
+			for j := i + 1; j < len(runes); j++ {
+				if runes[j] == ']' {
+					end = j
+					break
+				}
+			}
+			if end < 0 {
+				return fmt.Errorf("unclosed [ in advanced search clause")
+			}
+			i = end
 		case '-':
-			if !inQuote && i+1 < len(runes) && runes[i+1] == '-' {
+			if i+1 < len(runes) && runes[i+1] == '-' {
 				return fmt.Errorf("comments are not permitted in advanced search clauses")
 			}
 		case '/':
-			if !inQuote && i+1 < len(runes) && runes[i+1] == '*' {
+			if i+1 < len(runes) && runes[i+1] == '*' {
 				return fmt.Errorf("comments are not permitted in advanced search clauses")
 			}
 		case ';':
-			if !inQuote {
-				return fmt.Errorf("semicolons are not permitted in advanced search clauses")
+			return fmt.Errorf("semicolons are not permitted in advanced search clauses")
+		case 0:
+			return fmt.Errorf("NUL characters are not permitted in advanced search clauses")
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("unbalanced parentheses in advanced search clause")
 			}
 		}
 	}
+	if depth != 0 {
+		return fmt.Errorf("unbalanced parentheses in advanced search clause")
+	}
 	return nil
+}
+
+// skipQuoted returns the index of the quote that closes the region opened at
+// runes[start] by quote. A doubled quote inside the region is an escaped
+// quote. ok is false when the region never closes.
+func skipQuoted(runes []rune, start int, quote rune) (end int, ok bool) {
+	for j := start + 1; j < len(runes); j++ {
+		if runes[j] != quote {
+			continue
+		}
+		if j+1 < len(runes) && runes[j+1] == quote {
+			j++
+			continue
+		}
+		return j, true
+	}
+	return 0, false
 }
 
 // Build generates the SQL using the raw WHERE clause plus ordering and pagination.

@@ -49,6 +49,8 @@ export function GetFilteredDistinctValues(arg1:string,arg2:string,arg3:string,ar
 
 export function GetFilteredMinMaxDate(arg1:string,arg2:string,arg3:string):Promise<Array<string>>;
 
+export function GetFormulaSafeExport():Promise<boolean>;
+
 export function GetImport(arg1:number):Promise<model.ImportRecord>;
 
 export function GetImports():Promise<Array<model.ImportRecord>>;
@@ -100,6 +102,8 @@ export function SelectImportFile():Promise<string>;
 export function SelectImportFolder():Promise<string>;
 
 export function SetAutoRestoreTabs(arg1:boolean):Promise<void>;
+
+export function SetFormulaSafeExport(arg1:boolean):Promise<void>;
 
 export function SetLoggingPersist(arg1:boolean):Promise<void>;
 

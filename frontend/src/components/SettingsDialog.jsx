@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
-import { GetTabLimit, SetTabLimit, GetAutoRestoreTabs, SetAutoRestoreTabs, GetPostgresHost, SetPostgresHost } from '../../wailsjs/go/main/App'
+import { GetTabLimit, SetTabLimit, GetAutoRestoreTabs, SetAutoRestoreTabs, GetPostgresHost, SetPostgresHost, GetFormulaSafeExport, SetFormulaSafeExport } from '../../wailsjs/go/main/App'
 
 function SettingsDialog({ visible, onClose, onTabLimitChange }) {
   const [limitInput, setLimitInput] = useState('5')
   const [autoRestore, setAutoRestore] = useState(false)
   const [postgresHost, setPostgresHost] = useState('')
+  const [formulaSafe, setFormulaSafe] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -19,6 +20,9 @@ function SettingsDialog({ visible, onClose, onTabLimitChange }) {
         .catch(() => {})
       GetPostgresHost()
         .then(h => setPostgresHost(h || ''))
+        .catch(() => {})
+      GetFormulaSafeExport()
+        .then(v => setFormulaSafe(!!v))
         .catch(() => {})
     }
   }, [visible])
@@ -35,6 +39,7 @@ function SettingsDialog({ visible, onClose, onTabLimitChange }) {
       await SetTabLimit(n)
       await SetAutoRestoreTabs(autoRestore)
       await SetPostgresHost(postgresHost.trim())
+      await SetFormulaSafeExport(formulaSafe)
       if (onTabLimitChange) onTabLimitChange(n)
       onClose()
     } catch (err) {
@@ -42,7 +47,7 @@ function SettingsDialog({ visible, onClose, onTabLimitChange }) {
     } finally {
       setSaving(false)
     }
-  }, [limitInput, autoRestore, postgresHost, onClose, onTabLimitChange])
+  }, [limitInput, autoRestore, postgresHost, formulaSafe, onClose, onTabLimitChange])
 
   if (!visible) return null
 
@@ -94,6 +99,19 @@ function SettingsDialog({ visible, onClose, onTabLimitChange }) {
           </div>
           <p className="settings-field-hint">
             Pre-fills the host field when opening the PostgreSQL connection dialog.
+          </p>
+          <div className="settings-field-row">
+            <label className="settings-field-label">Formula-safe CSV export</label>
+            <input
+              type="checkbox"
+              checked={formulaSafe}
+              onChange={e => setFormulaSafe(e.target.checked)}
+            />
+          </div>
+          <p className="settings-field-hint">
+            Puts a ' in front of exported text that starts with =, +, - or @, so Excel and
+            LibreOffice show it as text instead of running it as a formula. Turn it off when
+            another tool will read the export and needs every cell exactly as stored.
           </p>
           {error && <div className="logging-error">{error}</div>}
           <div className="logging-actions">
