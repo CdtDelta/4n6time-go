@@ -30,6 +30,12 @@ type SQLiteStore struct {
 func OpenSQLite(path string) (*SQLiteStore, error) {
 	d := &SQLiteDialect{}
 
+	// Before any connection that can write: migrate would add tables to a
+	// SQLite file that belongs to another program.
+	if err := checkTimelineDatabase(path); err != nil {
+		return nil, fmt.Errorf("connecting to database: %w", err)
+	}
+
 	conn, err := sql.Open(d.DriverName(), d.DSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
@@ -239,6 +245,12 @@ func (db *SQLiteStore) createSchema(indexFields []string) error {
 	_, err = tx.Exec(db.dialect.CreateExaminerNotesTableSQL())
 	if err != nil {
 		return fmt.Errorf("creating examiner_notes table: %w", err)
+	}
+
+	// Tab sessions table: the first close of a new database saves its tabs
+	_, err = tx.Exec(db.dialect.CreateTabSessionsTableSQL())
+	if err != nil {
+		return fmt.Errorf("creating l2t_tab_sessions table: %w", err)
 	}
 
 	// Import provenance: adds import_id to a pre-provenance log2timeline table,

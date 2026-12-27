@@ -2,6 +2,17 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.19.2 (2026-12-27)
+
+### Fixes
+
+- **Opening a file that is not a 4n6time database no longer changes it.** Picking another program's SQLite file in Open Database showed "This file isn't a 4n6time database.", but by then 4n6time had already added its own tables to the file. The file is now checked first, with a read that writes nothing and leaves no extra files beside it. **If you opened such a file by mistake in an earlier version, that file was changed:** it may contain the empty tables `examiner_notes`, `l2t_imports`, and `l2t_tab_sessions`, and its hash no longer matches the original. If the file is evidence, go back to your original copy; deleting the tables does not restore the hash.
+- **Connecting to a PostgreSQL database that is not a 4n6time database no longer changes it.** Connect added the same three tables before it failed, including on an empty database. It now checks for the 4n6time schema first and shows the same message as before. **Databases you connected to by mistake in an earlier version may still have those tables.** Create & Connect and Push to PostgreSQL still add the 4n6time tables to the database you name, as intended.
+- **SQLite files with a question mark in the path open correctly.** 4n6time cut the path at the `?`, created a stray file with the shortened name beside the one you picked, and failed to open it.
+- **Tabs are saved the first time a new database is closed.** Tabs opened in a database just created by an import, or by Create & Connect on PostgreSQL, were lost without a message on its first close. Later closes saved them.
+- **An open timeline updates when examiner notes change.** Adding or deleting a note while the timeline was open left its notes lane as it was until the timeline was closed and reopened.
+- **An open timeline follows bulk color and tag edits that move rows out of the current view.** The grid reloaded, but the timeline kept showing the old rows.
+
 ## v0.19.1 (2026-12-27)
 
 ### New
