@@ -324,7 +324,7 @@ Errors: When a connection fails, the dialog shows a plain explanation (for examp
 
 Reset: The Reset link under SSL Mode restores every field to its starting value, with the host from Settings, and clears the error. It is unavailable while an attempt is running. The password is cleared whenever the dialog closes; the other fields are kept for the next time you open it.
 
-Connect vs Create & Connect: Use "Connect" when the database already has the 4n6time schema (the log2timeline table and associated metadata tables). Use "Create & Connect" when connecting to an empty database for the first time. This creates all the required tables and indexes, then connects.
+Connect vs Create & Connect: Use "Connect" when the database already has the 4n6time schema (the log2timeline table and associated metadata tables). Use "Create & Connect" when connecting to an empty database for the first time. This creates all the required tables and indexes, then connects. Connect never adds tables to a database that is not a 4n6time database; it says the database has no 4n6time schema and leaves it unchanged. Create & Connect and Push to PostgreSQL do add the 4n6time tables to the database you name, so check the name first.
 
 Importing into PostgreSQL: When you are connected to a PostgreSQL database, clicking Import (or File > Import Timeline) imports the timeline file directly into the server. The save dialog for choosing a local database file is skipped since events go straight to PostgreSQL.
 
@@ -339,7 +339,7 @@ Switching back: To return to working with local SQLite databases, close the curr
 
 Database Is Read-Only: A database created by an older version of 4n6time needs a one-time upgrade the first time this version opens it. If the file is on read-only storage (a write-protected drive, or a read-only file or folder), the upgrade cannot be written, and this dialog explains that. Copy the database file to a writable location and open the copy. The original file is not changed. A database that is already up to date opens normally from read-only storage.
 
-Database Not Opened: For any other failure, this dialog shows the file, a plain explanation, the raw error, and which database (if any) is still open. Common explanations: "This file isn't a 4n6time database." for a file that is not a 4n6time database at all, and "The database file could not be opened." with a note to check that it exists and that you can read it. The status bar also shows the error.
+Database Not Opened: For any other failure, this dialog shows the file, a plain explanation, the raw error, and which database (if any) is still open. Common explanations: "This file isn't a 4n6time database." for a file that is not a 4n6time database at all (the file is not changed), and "The database file could not be opened." with a note to check that it exists and that you can read it. The status bar also shows the error.
 
 PostgreSQL connection failures are shown inside the connection dialog instead, so you can correct the settings there. See PostgreSQL Support.`
   },
