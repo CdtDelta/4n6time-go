@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -155,8 +156,8 @@ func mapRawToEvent(raw map[string]interface{}) *model.Event {
 func mapRawPlasoFields(e *model.Event, raw map[string]interface{}) {
 	dataType := getStr(raw, "data_type")
 
-	// Datetime from nested date_time object
-	e.Datetime = convertDateTimeObject(raw["date_time"])
+	// Datetime from the top-level timestamp, or the nested date_time object
+	e.Datetime = rawPlasoDatetime(raw)
 
 	// Timezone
 	e.Timezone = getStr(raw, "zone")
@@ -312,94 +313,184 @@ func mapPsortFields(e *model.Event, raw map[string]interface{}) {
 	}
 }
 
-// convertDateTimeObject converts the raw Plaso nested date_time object to a datetime string.
+// notATime is stored for events that carry no usable date and time.
+const notATime = "Not a time"
+
+// rawPlasoDatetime returns the UTC datetime string of a raw-format event.
+//
+// Plaso writes a top-level "timestamp" on every event: microseconds since the
+// Unix epoch, already adjusted to UTC, whatever date_time class the parser
+// used. That value is preferred because it needs no knowledge of the class.
+// The nested date_time object is decoded only when it is missing.
+func rawPlasoDatetime(raw map[string]interface{}) string {
+	if dtMap, ok := raw["date_time"].(map[string]interface{}); ok && isUnsetDateTime(dtMap) {
+		// Plaso writes timestamp 0 for these, which is not 1970-01-01.
+		return notATime
+	}
+	if micros, ok := raw["timestamp"].(float64); ok {
+		return formatUnixMicros(micros)
+	}
+	return convertDateTimeObject(raw["date_time"])
+}
+
+// isUnsetDateTime reports whether a date_time object holds no actual time: a
+// semantic value such as "Not set", or a zero FILETIME or WebKit timestamp.
+func isUnsetDateTime(dtMap map[string]interface{}) bool {
+	className, _ := dtMap["__class_name__"].(string)
+	switch className {
+	case "NotSet", "Not Set", "InvalidTime", "Never", "SemanticTime":
+		return true
+	case "Filetime", "WebKitTime":
+		ticks, ok := dtMap["timestamp"].(float64)
+		return ok && ticks <= 0
+	}
+	return false
+}
+
+// formatUnixMicros formats microseconds since the Unix epoch as a UTC datetime
+// string. Values outside years 1 to 9999 come from corrupt data and have no
+// representation that sorts or filters correctly, so they are "Not a time".
+func formatUnixMicros(micros float64) string {
+	const (
+		minMicros = -62135596800 * 1e6 // 0001-01-01 00:00:00
+		maxMicros = 253402300800 * 1e6 // 10000-01-01 00:00:00
+	)
+	if !(micros >= minMicros && micros < maxMicros) {
+		return notATime
+	}
+	return time.UnixMicro(int64(micros)).UTC().Format("2006-01-02 15:04:05")
+}
+
+// numericDateTimeClass describes a dfDateTime class stored as a single number.
+type numericDateTimeClass struct {
+	unitsPerSecond float64
+	epoch          int64 // the class's epoch, in seconds since the Unix epoch
+}
+
+const (
+	epoch1601 = -11644473600 // 1601-01-01
+	epoch1899 = -2209161600  // 1899-12-30
+)
+
+var numericDateTimeClasses = map[string]numericDateTimeClass{
+	"APFSTime":                {1e9, 0},
+	"CocoaTime":               {1, 978307200}, // 2001-01-01
+	"DelphiDateTime":          {1.0 / 86400, epoch1899},
+	"DotNetDateTime":          {1e7, -62135596800}, // 0001-01-01
+	"FATDateTime":             {1, 0},
+	"FATTimestamp":            {100, 315532800}, // 1980-01-01
+	"Filetime":                {1e7, epoch1601},
+	"HFSTime":                 {1, -2082844800}, // 1904-01-01
+	"JavaTime":                {1e3, 0},
+	"OLEAutomationDate":       {1.0 / 86400, epoch1899},
+	"PosixTime":               {1, 0},
+	"PosixTimeInMilliseconds": {1e3, 0},
+	"PosixTimeInMicroseconds": {1e6, 0},
+	"PosixTimeInNanoseconds":  {1e9, 0},
+	"UUIDTime":                {1e7, -12219292800}, // 1582-10-15
+	"WebKitTime":              {1e6, epoch1601},
+}
+
+// timeElementsFraction maps each TimeElements class to the units per second of
+// the seventh time_elements_tuple value. TimeElements itself has only six.
+var timeElementsFraction = map[string]float64{
+	"TimeElements":               0,
+	"TimeElementsInMilliseconds": 1e3,
+	"TimeElementsInMicroseconds": 1e6,
+	"TimeElementsInNanoseconds":  1e9,
+}
+
+// convertDateTimeObject converts the raw Plaso nested date_time object to a UTC
+// datetime string, rounding to microseconds as Plaso does so the result matches
+// the top-level timestamp.
 // Raw format: {"__class_name__": "Filetime", "__type__": "DateTimeValues", "timestamp": 12345}
-// Also handles: {"__class_name__": "NotSet", ...} for placeholder events.
+// A class it does not know returns an empty string: a missing date is visible
+// to the examiner, a guessed one is not.
 func convertDateTimeObject(v interface{}) string {
 	dtMap, ok := v.(map[string]interface{})
 	if !ok {
 		return ""
 	}
-
-	className := ""
-	if cn, ok := dtMap["__class_name__"].(string); ok {
-		className = cn
+	if isUnsetDateTime(dtMap) {
+		return notATime
 	}
 
-	// Handle NotSet before checking for timestamp
-	if strings.ToLower(className) == "notset" || strings.ToLower(className) == "not set" {
-		return "Not a time"
-	}
-
-	ticks, ok := dtMap["timestamp"]
-	if !ok {
-		return ""
-	}
-
-	ticksFloat, ok := ticks.(float64)
-	if !ok {
-		return ""
-	}
-
-	// Convert based on date_time class
-	switch className {
-	case "Filetime":
-		return convertFiletime(int64(ticksFloat))
-	case "PosixTimeInMicroseconds":
-		sec := int64(ticksFloat) / 1000000
-		usec := int64(ticksFloat) % 1000000
-		t := time.Unix(sec, usec*1000).UTC()
-		return t.Format("2006-01-02 15:04:05")
-	case "PosixTime":
-		t := time.Unix(int64(ticksFloat), 0).UTC()
-		return t.Format("2006-01-02 15:04:05")
-	case "WebKitTime":
-		// WebKit timestamps are microseconds since 1601-01-01 (same epoch as Filetime)
-		return convertFiletime(int64(ticksFloat) * 10)
-	case "CocoaTime":
-		// Seconds since 2001-01-01 00:00:00 UTC
-		cocoaEpoch := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-		t := cocoaEpoch.Add(time.Duration(int64(ticksFloat)) * time.Second)
-		return t.Format("2006-01-02 15:04:05")
-	case "FATDateTime":
-		// FAT timestamps stored as seconds since epoch in Plaso
-		t := time.Unix(int64(ticksFloat), 0).UTC()
-		return t.Format("2006-01-02 15:04:05")
-	case "JavaTime":
-		// Milliseconds since Unix epoch
-		sec := int64(ticksFloat) / 1000
-		msec := int64(ticksFloat) % 1000
-		t := time.Unix(sec, msec*1000000).UTC()
-		return t.Format("2006-01-02 15:04:05")
-	default:
-		// Unknown class, try treating as Filetime ticks if large enough
-		if ticksFloat > 100000000000 {
-			return convertFiletime(int64(ticksFloat))
+	className, _ := dtMap["__class_name__"].(string)
+	var micros float64
+	if class, known := numericDateTimeClasses[className]; known {
+		value, ok := jsonNumber(dtMap["timestamp"])
+		if !ok {
+			return ""
 		}
-		// Otherwise try as Unix seconds
-		if ticksFloat > 0 {
-			t := time.Unix(int64(ticksFloat), 0).UTC()
-			return t.Format("2006-01-02 15:04:05")
+		micros = math.Round(value/class.unitsPerSecond*1e6) + float64(class.epoch)*1e6
+	} else if fraction, known := timeElementsFraction[className]; known {
+		micros, ok = timeElementsMicros(dtMap, fraction)
+		if !ok {
+			return ""
 		}
+	} else {
 		return ""
 	}
+
+	// The stored value is local time; time_zone_offset is minutes east of UTC.
+	if offset, ok := dtMap["time_zone_offset"].(float64); ok {
+		micros -= offset * 60 * 1e6
+	}
+	return formatUnixMicros(micros)
 }
 
-// convertFiletime converts Windows FILETIME ticks (100-nanosecond intervals since 1601-01-01)
-// to a datetime string.
-func convertFiletime(ticks int64) string {
-	if ticks <= 0 {
-		return "Not a time"
+// timeElementsMicros converts a time_elements_tuple, [year, month, day, hours,
+// minutes, seconds] plus a fraction for the sub-second classes, to microseconds
+// since the Unix epoch. It returns false for a tuple that is not a valid date.
+func timeElementsMicros(dtMap map[string]interface{}, fractionPerSecond float64) (float64, bool) {
+	// A delta is relative to a date that is not in the object.
+	if isDelta, _ := dtMap["is_delta"].(bool); isDelta {
+		return 0, false
 	}
-	// FILETIME epoch to Unix epoch offset in ticks (100-ns intervals)
-	// 1601-01-01 to 1970-01-01 = 11644473600 seconds = 116444736000000000 ticks
-	const filetimeToUnixTicks int64 = 116444736000000000
-	unixTicks := ticks - filetimeToUnixTicks
-	unixSec := unixTicks / 10000000
-	remainderNanos := (unixTicks % 10000000) * 100
-	t := time.Unix(unixSec, remainderNanos).UTC()
+	tuple, _ := dtMap["time_elements_tuple"].([]interface{})
+	want := 6
+	if fractionPerSecond > 0 {
+		want = 7
+	}
+	if len(tuple) < want {
+		return 0, false
+	}
+	var n [7]float64
+	for i := 0; i < want; i++ {
+		value, ok := tuple[i].(float64)
+		if !ok {
+			return 0, false
+		}
+		n[i] = value
+	}
 
-	return t.Format("2006-01-02 15:04:05")
+	year, month, day := int(n[0]), time.Month(int(n[1])), int(n[2])
+	date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	if date.Year() != year || date.Month() != month || date.Day() != day {
+		return 0, false // time.Date rolled an invalid month or day over
+	}
+	if n[3] < 0 || n[3] > 23 || n[4] < 0 || n[4] > 59 || n[5] < 0 || n[5] > 60 {
+		return 0, false
+	}
+
+	micros := (float64(date.Unix()) + n[3]*3600 + n[4]*60 + n[5]) * 1e6
+	if fractionPerSecond > 0 {
+		micros += math.Round(n[6] / fractionPerSecond * 1e6)
+	}
+	return micros, true
+}
+
+// jsonNumber reads a JSON number, or a number written as a string, which Plaso
+// uses for the classes that hold a decimal value.
+func jsonNumber(v interface{}) (float64, bool) {
+	switch val := v.(type) {
+	case float64:
+		return val, true
+	case string:
+		f, err := strconv.ParseFloat(val, 64)
+		return f, err == nil
+	}
+	return 0, false
 }
 
 // convertTimestamp converts a psort-format timestamp (Unix epoch microseconds) to datetime string.
