@@ -2,7 +2,7 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
-## Unreleased
+## v0.19.1 (2026-12-27)
 
 ### New
 
