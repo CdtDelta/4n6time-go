@@ -11,7 +11,7 @@ import (
 type SQLiteDialect struct{}
 
 func (d *SQLiteDialect) DriverName() string              { return "sqlite" }
-func (d *SQLiteDialect) DSN(pathOrConnStr string) string { return pathOrConnStr }
+func (d *SQLiteDialect) DSN(pathOrConnStr string) string { return sqliteDSN(pathOrConnStr) }
 func (d *SQLiteDialect) Placeholder(index int) string    { return "?" }
 func (d *SQLiteDialect) IDColumn() string                { return "rowid" }
 func (d *SQLiteDialect) QuoteColumn(name string) string  { return name }
