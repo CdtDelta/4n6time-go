@@ -92,6 +92,18 @@ func OpenPostgresContext(ctx context.Context, connStr string) (*PostgresStore, e
 		return nil, fmt.Errorf("connecting to database: %w", err)
 	}
 
+	// Before migrate, which would add tables to a database that belongs to
+	// another program. The name resolves through the connection's search_path,
+	// as in every other query, and a missing table keeps PostgreSQL's own error
+	// (42P01), which package main explains.
+	if _, err := conn.ExecContext(ctx, "SELECT 1 FROM log2timeline LIMIT 0"); err != nil {
+		conn.Close()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("connecting to database: %w", ctx.Err())
+		}
+		return nil, fmt.Errorf("checking for the log2timeline table: %w", err)
+	}
+
 	db := &PostgresStore{connStr: connStr, conn: conn, dialect: d}
 
 	// Migrate: add bookmark column if it doesn't exist (for pre-0.8.0 databases)
