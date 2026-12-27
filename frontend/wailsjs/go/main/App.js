@@ -90,6 +90,10 @@ export function GetFilteredMinMaxDate(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetFilteredMinMaxDate'](arg1, arg2, arg3);
 }
 
+export function GetFormulaSafeExport() {
+  return window['go']['main']['App']['GetFormulaSafeExport']();
+}
+
 export function GetImport(arg1) {
   return window['go']['main']['App']['GetImport'](arg1);
 }
@@ -192,6 +196,10 @@ export function SelectImportFolder() {
 
 export function SetAutoRestoreTabs(arg1) {
   return window['go']['main']['App']['SetAutoRestoreTabs'](arg1);
+}
+
+export function SetFormulaSafeExport(arg1) {
+  return window['go']['main']['App']['SetFormulaSafeExport'](arg1);
 }
 
 export function SetLoggingPersist(arg1) {

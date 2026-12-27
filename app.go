@@ -1103,14 +1103,24 @@ func (a *App) exportCSVTo(savePath string, req QueryRequest, status func(string)
 	if err != nil {
 		return "", err
 	}
-	if err := writeExportCSV(savePath, events, importFiles); err != nil {
+	opts := exportOptions{FormulaSafe: a.GetFormulaSafeExport()}
+	prefixed, err := writeExportCSV(savePath, events, importFiles, opts)
+	if err != nil {
 		return "", fmt.Errorf("writing CSV: %w", err)
 	}
 
 	status("Done")
 
-	a.logInfo(fmt.Sprintf("Export CSV: %d events to %s", len(events), savePath))
-	return fmt.Sprintf("Exported %d events to %s", len(events), savePath), nil
+	// The prefix changes exported text, so say how many cells it touched.
+	safeNote := ""
+	switch {
+	case opts.FormulaSafe && prefixed > 0:
+		safeNote = fmt.Sprintf(" Formula-safe export put a ' in front of %d cells that a spreadsheet would run as a formula.", prefixed)
+	case !opts.FormulaSafe:
+		safeNote = " Formula-safe export is off, so cells are written exactly as stored."
+	}
+	a.logInfo(fmt.Sprintf("Export CSV: %d events to %s (formula-safe %t, %d cells prefixed)", len(events), savePath, opts.FormulaSafe, prefixed))
+	return fmt.Sprintf("Exported %d events to %s.%s", len(events), savePath, safeNote), nil
 }
 
 // buildSimpleExportQuery builds the simple-mode export query: the grid's
@@ -1726,6 +1736,9 @@ type appSettings struct {
 	TabLimit        int    `json:"tabLimit"`
 	AutoRestoreTabs bool   `json:"autoRestoreTabs"`
 	PostgresHost    string `json:"postgresHost"`
+	// FormulaSafeExport is a pointer so that a settings file written before
+	// the setting existed reads as unset, which means on.
+	FormulaSafeExport *bool `json:"formulaSafeExport,omitempty"`
 }
 
 func appSettingsPath() string {
@@ -1829,6 +1842,48 @@ func (a *App) SetAutoRestoreTabs(enabled bool) error {
 		_ = json.Unmarshal(data, &s)
 	}
 	s.AutoRestoreTabs = enabled
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal settings: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return fmt.Errorf("write settings: %w", err)
+	}
+	return nil
+}
+
+// GetFormulaSafeExport returns whether CSV export makes cells formula-safe
+// (see formulaSafeCell). It is on unless the setting was turned off.
+func (a *App) GetFormulaSafeExport() bool {
+	path := appSettingsPath()
+	if path == "" {
+		return true
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	var s appSettings
+	if err := json.Unmarshal(data, &s); err != nil || s.FormulaSafeExport == nil {
+		return true
+	}
+	return *s.FormulaSafeExport
+}
+
+// SetFormulaSafeExport persists the formula-safe export setting to settings.json.
+func (a *App) SetFormulaSafeExport(enabled bool) error {
+	path := appSettingsPath()
+	if path == "" {
+		return fmt.Errorf("could not determine config directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+	var s appSettings
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &s)
+	}
+	s.FormulaSafeExport = &enabled
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal settings: %w", err)

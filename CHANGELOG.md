@@ -2,6 +2,29 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.20.0 (unreleased)
+
+### Security
+
+- **Advanced search can no longer change or delete evidence.** In v0.19.2 and earlier, an advanced search clause with a quote inside a double-quoted name got past the check for semicolons, and on SQLite the rest of the clause then ran as a statement of its own. A clause such as `"x'" = 'q' OR 1=1; DELETE FROM log2timeline; --'` deleted every event, from the search box, from Export CSV, and from the timeline. A clause typed, pasted, or loaded from a saved query in a database someone else supplied could do this. PostgreSQL was not affected by this path. Two things changed: every advanced search now runs read-only (a read-only connection on SQLite, a read-only transaction on PostgreSQL), and the check now reads every kind of quoting SQLite accepts and also rejects unclosed quotes and unmatched parentheses. **If you ran advanced searches from an untrusted source in an earlier version, compare the database with your original.**
+- **Advanced searches have a time limit.** A search that has not answered after 5 minutes is stopped with an error, and an advanced export after 1 hour. On PostgreSQL the server enforces the limit as well. A clause can still call server functions the login role is allowed to call, so connect with an ordinary role, not a superuser.
+- **CSV export is formula-safe by default.** Text that starts with `=`, `+`, `-` or `@` is written with a leading `'`, so Excel and LibreOffice show it as text instead of running it as a formula. File names, command lines, and URLs in evidence can start that way. The message after an export gives the number of cells changed. Number columns are untouched. **This changes those cells in the exported file.** Turn off "Formula-safe CSV export" in Tools > Settings when another tool reads the export and needs every cell exactly as stored.
+- **PostgreSQL connections default to SSL mode `prefer`** instead of `disable`, so the password and the evidence are encrypted whenever the server offers TLS. `verify-ca` and `verify-full` are new choices. The dialog says what each mode does and warns when the chosen mode can send data unencrypted to another machine.
+- **The app's window has a Content-Security-Policy.** Only the app's own scripts can run in it.
+- **Log entries stay on one line.** A line break inside a file name, tag, or error message is written as `\n`, so text from evidence cannot start a line that looks like a log entry.
+
+### Changed
+
+- **CSV export has 7 more columns**, added after `import_file`: `URL`, `record_number`, `event_identifier`, `event_type`, `source_name`, `user_sid`, and `computer_name`. They were in the database and the grid but missing from the export. The first 24 columns are unchanged and in the same order. **A script that expects exactly 24 columns needs updating.**
+- **IPv6 PostgreSQL hosts work** in the connection dialog.
+
+### Build and tests
+
+- The automated build now runs the tests on SQLite and PostgreSQL before it builds, and a release needs them to pass. A separate check runs `govulncheck` and `npm audit` on every change and weekly.
+- A new parity test runs the same requests on SQLite and PostgreSQL and fails on any difference that is not already written down.
+- Vite 5 to 8. `npm audit` reported 10 advisories before (1 critical, 5 high) and reports none now.
+- `frontend/node_modules` and the built frontend are no longer stored in the repository. After pulling, run `npm ci` in `frontend/` once, or let `wails build` do it.
+
 ## v0.19.2 (2026-12-27)
 
 ### Fixes

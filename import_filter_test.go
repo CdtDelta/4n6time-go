@@ -253,9 +253,9 @@ func TestImportFilterSimpleExportRows(t *testing.T) {
 	if len(rows) != 1+3 {
 		t.Fatalf("export has %d rows, want header plus 3", len(rows))
 	}
-	last := len(rows[0]) - 1
+	last := importFileIndex
 	if rows[0][last] != "import_file" {
-		t.Fatalf("last header = %q, want import_file", rows[0][last])
+		t.Fatalf("header %d = %q, want import_file", last, rows[0][last])
 	}
 	for _, r := range rows[1:] {
 		if r[last] != "a.jsonl" {
