@@ -208,36 +208,23 @@ func TestReadEvents_RawPlasoSkipsInternalFields(t *testing.T) {
 	}
 }
 
-// --- Filetime Conversion Tests ---
+// --- date_time Conversion Tests ---
 
-func TestConvertFiletime_ValidDate(t *testing.T) {
-	// 132500000000000000 ticks ~ 2020-11-17 UTC
-	result := convertFiletime(132500000000000000)
-	if result == "Not a time" || result == "" {
-		t.Errorf("expected valid date, got %q", result)
+func TestConvertDateTimeObject_FiletimeEdges(t *testing.T) {
+	tests := []struct {
+		ticks float64
+		want  string
+	}{
+		{132500000000000000, "2020-11-16 11:33:20"},
+		{2959780, "1601-01-01 00:00:00"},
+		{0, "Not a time"},
+		{-1, "Not a time"},
 	}
-	if !strings.HasPrefix(result, "2020-") {
-		t.Errorf("expected date starting with 2020-, got %q", result)
-	}
-}
-
-func TestConvertFiletime_Zero(t *testing.T) {
-	if result := convertFiletime(0); result != "Not a time" {
-		t.Errorf("expected 'Not a time' for zero, got %q", result)
-	}
-}
-
-func TestConvertFiletime_Negative(t *testing.T) {
-	if result := convertFiletime(-1); result != "Not a time" {
-		t.Errorf("expected 'Not a time' for negative, got %q", result)
-	}
-}
-
-func TestConvertFiletime_TooSmall(t *testing.T) {
-	// Very small tick value results in date near 1601, should still convert
-	result := convertFiletime(2959780)
-	if !strings.HasPrefix(result, "1601-") {
-		t.Errorf("expected date near 1601, got %q", result)
+	for _, tc := range tests {
+		dtObj := map[string]interface{}{"__class_name__": "Filetime", "timestamp": tc.ticks}
+		if got := convertDateTimeObject(dtObj); got != tc.want {
+			t.Errorf("Filetime %v = %q, want %q", tc.ticks, got, tc.want)
+		}
 	}
 }
 

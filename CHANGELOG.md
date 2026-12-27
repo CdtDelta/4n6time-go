@@ -2,6 +2,13 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## Unreleased
+
+### Fixes
+
+- **Plaso JSONL imports get the correct datetime for every Plaso date and time class.** In the raw Plaso event format, which `psort.py -o json_line` writes, nanosecond POSIX times were read as Windows FILETIME values and landed thousands of years in the future, and `TimeElements` times were left empty. The importer now uses the UTC `timestamp` Plaso writes on every event, and decodes the nested `date_time` object only when that is missing. The same change corrects other classes, such as millisecond POSIX and HFS times, and times with a time zone offset. Unset or invalid times, and times outside years 1 to 9999, are stored as "Not a time" (empty on PostgreSQL). ([#2](https://github.com/CdtDelta/4n6time-go/issues/2))
+- **Databases with affected imports need a reimport.** Their datetime values are not repaired by opening them in this version. Import the original JSONL files again, into a new database so events are not duplicated.
+
 ## v0.19.0 (2026-10-30)
 
 ### Performance
