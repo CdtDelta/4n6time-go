@@ -426,23 +426,12 @@ function App() {
       let result
 
       if (mode === 'advanced' && search) {
-        // Inject the active tab's base query into the raw WHERE clause
-        const bq = activeBaseQueryRef.current
-        let clause = activeSearch
-        if (bq && bq.field) {
-          if (bq.field === 'import_id') {
-            // import_id is an integer column: send a whole number, unquoted.
-            const id = Number(bq.value)
-            if (!Number.isSafeInteger(id) || id <= 0) {
-              throw new Error('Import tab has an invalid import id')
-            }
-            clause = `import_id = ${id} AND (${activeSearch})`
-          } else {
-            const safeVal = bq.value.replace(/'/g, "''")
-            clause = `${bq.field} ${bq.op} '${safeVal}' AND (${activeSearch})`
-          }
-        }
-        result = await AdvancedSearch(clause, page, PAGE_SIZE)
+        // The tab's base query travels as fields, as it does in simple
+        // mode; the backend builds the SQL for both.
+        const req = buildQueryRequest(page, filterState, false)
+        req.searchText = activeSearch
+        req.searchMode = 'advanced'
+        result = await AdvancedSearch(req)
       } else {
         const req = buildQueryRequest(page, filterState, fresh)
         result = await QueryEvents(req)

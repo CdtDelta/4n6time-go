@@ -32,6 +32,10 @@ type Dialect interface {
 	// It matches query.QueryDialect.OffsetSQLType.
 	OffsetSQLType() string
 
+	// LikeSQL returns a case-insensitive contains match on a column. It
+	// matches query.QueryDialect.LikeSQL.
+	LikeSQL(field string, negate bool, placeholder string, fold bool) string
+
 	// DateFormatSQL returns a SQL expression that formats/truncates a datetime column.
 	// SQLite uses strftime; PostgreSQL uses to_char or date_trunc.
 	DateFormatSQL(column, format string) string

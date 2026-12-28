@@ -56,7 +56,7 @@ func TestAdvancedSearchRejectsSemicolonOnSQLite(t *testing.T) {
 		"1=1 /* ' */ ; DROP TABLE log2timeline",
 	}
 	for _, clause := range attacks {
-		resp, err := app.AdvancedSearch(clause, 1, 100)
+		resp, err := app.AdvancedSearch(advancedReq(clause, 1, 100))
 		if err == nil {
 			t.Errorf("AdvancedSearch(%q) succeeded with %+v, want validation error", clause, resp)
 			continue
@@ -68,7 +68,7 @@ func TestAdvancedSearchRejectsSemicolonOnSQLite(t *testing.T) {
 	}
 
 	// A legitimate clause still runs against the intact table.
-	resp, err := app.AdvancedSearch("source = 'FILE'", 1, 100)
+	resp, err := app.AdvancedSearch(advancedReq("source = 'FILE'", 1, 100))
 	if err != nil {
 		t.Fatalf("AdvancedSearch(valid clause): %v", err)
 	}
@@ -211,7 +211,7 @@ func TestExportCSVAdvancedMatchesGrid(t *testing.T) {
 			const pageSize = 2
 			var gridEvents []*model.Event
 			for page := 1; ; page++ {
-				resp, err := app.AdvancedSearch(gridClause, page, pageSize)
+				resp, err := app.AdvancedSearch(advancedReq(gridClause, page, pageSize))
 				if err != nil {
 					t.Fatalf("AdvancedSearch page %d: %v", page, err)
 				}
@@ -390,7 +390,7 @@ func TestAdvancedHistogramIgnoresFilterPanelAndBookmark(t *testing.T) {
 	app := newHistogramTestApp(t)
 	const clause = "desc LIKE '%evil%'"
 
-	grid, err := app.AdvancedSearch(clause, 1, 100)
+	grid, err := app.AdvancedSearch(advancedReq(clause, 1, 100))
 	if err != nil {
 		t.Fatalf("AdvancedSearch: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestAdvancedHistogramAppliesBaseQuery(t *testing.T) {
 	const clause = "desc LIKE '%evil%'"
 
 	// The grid's clause, prefixed the way App.jsx prefixes it for a pivot tab.
-	grid, err := app.AdvancedSearch("host = 'WS1' AND ("+clause+")", 1, 100)
+	grid, err := app.AdvancedSearch(advancedReq("host = 'WS1' AND ("+clause+")", 1, 100))
 	if err != nil {
 		t.Fatalf("AdvancedSearch: %v", err)
 	}

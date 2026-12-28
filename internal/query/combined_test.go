@@ -17,6 +17,13 @@ func (pgTestDialect) DateBetweenSQL(a, b int) string {
 }
 func (pgTestDialect) NoteDatetimeSQL(column string) string { return column }
 func (pgTestDialect) OffsetSQLType() string                { return "BIGINT" }
+func (pgTestDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
+	op := "ILIKE"
+	if negate {
+		op = "NOT ILIKE"
+	}
+	return `"` + field + `" ` + op + " " + placeholder
+}
 func (pgTestDialect) QuoteColumn(name string) string {
 	switch name {
 	case "user", "desc", "offset":
@@ -103,7 +110,7 @@ func TestBuildCombined(t *testing.T) {
 	if !strings.HasPrefix(sql, wantPrefix) {
 		t.Fatalf("combined query does not start with the derived table:\n%s", sql)
 	}
-	if tail := sql[len(wantPrefix):]; tail != " WHERE (host = ?) ORDER BY datetime LIMIT 50 OFFSET 100" {
+	if tail := sql[len(wantPrefix):]; tail != " WHERE (host = ?) ORDER BY datetime ASC NULLS LAST, rowid ASC LIMIT 50 OFFSET 100" {
 		t.Errorf("tail = %q", tail)
 	}
 	if len(args) != 1 || args[0] != "WS1" {
@@ -122,7 +129,7 @@ func TestBuildNotesCountMatchesEvidenceCount(t *testing.T) {
 
 	evSQL, evArgs := q.BuildCount()
 	notesSQL, notesArgs := q.BuildNotesCount()
-	where := ` WHERE ((("desc" LIKE $1) AND (color = $2)) AND (bookmark = $3))`
+	where := ` WHERE ((("desc" ILIKE $1) AND (color = $2)) AND (bookmark = $3))`
 	if want := "SELECT COUNT(id) FROM log2timeline" + where; evSQL != want {
 		t.Errorf("evidence count =\n  %s\nwant\n  %s", evSQL, want)
 	}
@@ -144,7 +151,7 @@ func TestRawQueryCombined(t *testing.T) {
 		t.Errorf("args = %v, want nil", args)
 	}
 	want := "SELECT " + selectList(DefaultDialect) + " FROM " + CombinedSource(DefaultDialect) +
-		" WHERE " + clause + " ORDER BY datetime LIMIT 10 OFFSET 0"
+		" WHERE " + clause + " ORDER BY datetime ASC NULLS LAST, rowid ASC LIMIT 10 OFFSET 0"
 	if sql != want {
 		t.Errorf("sql =\n  %s\nwant\n  %s", sql, want)
 	}
@@ -184,5 +191,48 @@ func TestNotesSourceAlias(t *testing.T) {
 	}
 	if !strings.HasSuffix(CombinedSource(DefaultDialect), ") AS log2timeline") {
 		t.Errorf("CombinedSource is not aliased log2timeline: %s", CombinedSource(DefaultDialect))
+	}
+}
+
+// The page window reads a slice of the evidence in index order, forward or
+// from the far end, adds every matching note, and sorts the lot ascending.
+// The WHERE is on both halves; positional arguments are given once per half
+// and numbered ones are shared.
+func TestBuildPageWindow(t *testing.T) {
+	q := New(50)
+	q.OrderBy("datetime")
+	q.AddPredicate(Simple("host", Equal, "WS1"))
+
+	sql, args := q.BuildPageWindow(60, 140, false)
+	for _, want := range []string{
+		" FROM log2timeline WHERE (host = ?) ORDER BY datetime ASC NULLS LAST, rowid ASC LIMIT 60 OFFSET 140) AS evidence_page UNION ALL SELECT * FROM (",
+		" FROM examiner_notes) AS log2timeline WHERE (host = ?)) AS log2timeline ORDER BY datetime ASC NULLS LAST, rowid ASC",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("forward window lacks %q:\n%s", want, sql)
+		}
+	}
+	if len(args) != 2 || args[0] != "WS1" || args[1] != "WS1" {
+		t.Errorf("args = %v, want the value once per half", args)
+	}
+
+	sql, _ = q.BuildPageWindow(60, 0, true)
+	if !strings.Contains(sql, " ORDER BY datetime DESC NULLS FIRST, rowid DESC LIMIT 60 OFFSET 0) AS evidence_page") ||
+		!strings.HasSuffix(sql, " ORDER BY datetime ASC NULLS LAST, rowid ASC") {
+		t.Errorf("reverse window:\n%s", sql)
+	}
+
+	q.SetDialect(pgTestDialect{})
+	sql, args = q.BuildPageWindow(60, 140, false)
+	if strings.Count(sql, "(host = $1)") != 2 || len(args) != 1 {
+		t.Errorf("numbered placeholders: %d args, sql:\n%s", len(args), sql)
+	}
+
+	rq := NewRaw(50, "source = 'FILE'")
+	rq.OrderBy("datetime")
+	rq.SetBase(Simple("host", Equal, "WS1"))
+	sql, args = rq.BuildPageWindow(10, 0, false)
+	if strings.Count(sql, "WHERE (host = ?) AND (source = 'FILE')") != 2 || len(args) != 2 {
+		t.Errorf("raw window: %d args, sql:\n%s", len(args), sql)
 	}
 }

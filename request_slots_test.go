@@ -86,7 +86,7 @@ func TestGridRequestSuperseded(t *testing.T) {
 	app, bs := rsApp(t)
 	second := map[string]func() (*QueryResponse, error){
 		"QueryEvents":    func() (*QueryResponse, error) { return app.QueryEvents(QueryRequest{}) },
-		"AdvancedSearch": func() (*QueryResponse, error) { return app.AdvancedSearch("host = 'WS1'", 1, 10) },
+		"AdvancedSearch": func() (*QueryResponse, error) { return app.AdvancedSearch(advancedReq("host = 'WS1'", 1, 10)) },
 	}
 	for name, call := range second {
 		t.Run(name, func(t *testing.T) {

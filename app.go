@@ -540,25 +540,36 @@ func (a *App) GetCurrentDBInfo() (*DBInfo, error) {
 // -- Query Operations --
 
 // basePredicate builds the tab base query predicate for req, or nil when the
-// request has no base. The grid and the simple-mode export both use it, so a
-// tab shows the same rows whichever one produces them.
+// request has no base.
 func basePredicate(req QueryRequest) (*query.Predicate, error) {
-	if req.BaseField == "" {
+	return tabBasePredicate(req.BaseField, req.BaseOp, req.BaseValue)
+}
+
+// tabBasePredicate is the one place a tab's base query becomes SQL. The grid,
+// the export, the histogram, and the scoped filter dropdowns and date range
+// all go through it, in simple and in advanced mode, so a tab shows the same
+// base rows whichever of them asks. It returns nil when there is no base.
+func tabBasePredicate(field, op, value string) (*query.Predicate, error) {
+	if field == "" {
 		return nil, nil
 	}
-	if req.BaseField == importIDField {
-		return importIDPredicate(baseOperator(req.BaseOp), req.BaseValue)
+	if !isValidModelField(field) {
+		return nil, fmt.Errorf("invalid base field: %s", field)
 	}
-	var op query.Operator
-	switch req.BaseOp {
-	case "=":
-		op = query.Equal
+	if field == importIDField {
+		return importIDPredicate(baseOperator(op), value)
+	}
+	switch op {
+	case "", "=":
+		return query.Simple(field, query.Equal, value), nil
+	case "!=":
+		return query.Simple(field, query.NotEqual, value), nil
 	case "LIKE":
-		op = query.Like
-	default:
-		op = query.Equal
+		return query.Simple(field, query.Like, value), nil
+	case "NOT LIKE":
+		return query.Simple(field, query.NotLike, value), nil
 	}
-	return query.Simple(req.BaseField, op, req.BaseValue), nil
+	return nil, fmt.Errorf("invalid base operator: %s", op)
 }
 
 // keywordSearchFields are the columns simple-mode keyword search matches with
@@ -749,27 +760,33 @@ func (a *App) QueryEvents(req QueryRequest) (*QueryResponse, error) {
 	}
 	q.SetPage(page)
 
-	sqlStr, args := q.BuildCombined()
 	countSQL, countArgs := q.BuildCount()
 	notesCountSQL, notesCountArgs := q.BuildNotesCount()
 
-	// A failed count leaves the total at 0 rather than failing the page, as before.
-	// With no WHERE at all, the evidence half comes from the cached event count.
-	var totalCount int64
+	// A failed count fails the page: a grid that says "0 events" over rows it
+	// could not count would read as an empty result. With no WHERE at all, the
+	// evidence half comes from the cached event count.
+	var evidenceCount, notesCount int64
 	if where, _ := q.BuildWhere(); where == "" {
-		totalCount, err = a.countUnfilteredContext(ctx, notesCountSQL, notesCountArgs)
+		evidenceCount, err = a.evidenceCount()
 	} else {
-		totalCount, err = a.countCombinedContext(ctx, countSQL, countArgs, notesCountSQL, notesCountArgs)
+		evidenceCount, err = a.store.ExecuteCountQueryContext(ctx, countSQL, countArgs)
+	}
+	if err == nil {
+		notesCount, err = a.store.ExecuteCountQueryContext(ctx, notesCountSQL, notesCountArgs)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errSuperseded
 		}
 		a.logError("Query count error: " + err.Error())
-		totalCount = 0
+		return nil, fmt.Errorf("counting events: %w", err)
 	}
+	totalCount := evidenceCount + notesCount
 
-	events, err := a.store.ExecuteQueryContext(ctx, sqlStr, args)
+	events, err := loadGridPage(q, page, pageSize, evidenceCount, notesCount, func(sql string, args []interface{}) ([]*model.Event, error) {
+		return a.store.ExecuteQueryContext(ctx, sql, args)
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errSuperseded
@@ -795,15 +812,18 @@ var (
 	advancedExportTimeout = time.Hour
 )
 
-// AdvancedSearch executes a raw WHERE clause query with pagination.
-// Returns the same result format as QueryEvents, and shares its grid request
-// slot.
-func (a *App) AdvancedSearch(whereClause string, page, pageSize int) (*QueryResponse, error) {
+// AdvancedSearch runs req.SearchText as a raw WHERE clause, with pagination.
+// The tab base travels in req's base fields, as it does in simple mode, and
+// is ANDed in front of the clause. Filter panel filters, the date range and
+// bookmark-only are not applied in advanced mode. Returns the same result
+// format as QueryEvents, and shares its grid request slot.
+func (a *App) AdvancedSearch(req QueryRequest) (*QueryResponse, error) {
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
 	ctx, done := a.gridReq.begin()
 	defer done()
+	page, pageSize := req.Page, req.PageSize
 	if pageSize <= 0 {
 		pageSize = 1000
 	}
@@ -811,11 +831,10 @@ func (a *App) AdvancedSearch(whereClause string, page, pageSize int) (*QueryResp
 		page = 1
 	}
 
-	rq, err := a.buildAdvancedQuery(whereClause, pageSize, page)
+	rq, err := a.buildAdvancedQuery(req, pageSize, page)
 	if err != nil {
 		return nil, err
 	}
-	sqlStr, args := rq.BuildCombined()
 	countSQL, countArgs := rq.BuildCount()
 	notesCountSQL, notesCountArgs := rq.BuildNotesCount()
 
@@ -835,7 +854,7 @@ func (a *App) AdvancedSearch(whereClause string, page, pageSize int) (*QueryResp
 		}
 		totalCount = evidence + notes
 		stage = "query"
-		events, err = r.Query(sqlStr, args)
+		events, err = loadGridPage(rq, page, pageSize, evidence, notes, r.Query)
 		return err
 	})
 	if err != nil {
@@ -858,8 +877,13 @@ func (a *App) AdvancedSearch(whereClause string, page, pageSize int) (*QueryResp
 // the query that runs it. AdvancedSearch and ExportCSV share this so the
 // exported rows always match the grid. Callers use BuildCombined, so the
 // clause applies to evidence and projected examiner notes alike.
-func (a *App) buildAdvancedQuery(whereClause string, pageSize, page int) (*query.RawQuery, error) {
+func (a *App) buildAdvancedQuery(req QueryRequest, pageSize, page int) (*query.RawQuery, error) {
+	whereClause := req.SearchText
 	if err := query.ValidateRawWhere(whereClause); err != nil {
+		return nil, err
+	}
+	base, err := basePredicate(req)
+	if err != nil {
 		return nil, err
 	}
 
@@ -870,36 +894,10 @@ func (a *App) buildAdvancedQuery(whereClause string, pageSize, page int) (*query
 
 	rq := query.NewRaw(pageSize, whereClause)
 	rq.SetDialect(a.queryDialect())
+	rq.SetBase(base)
 	rq.SetPage(page)
 	rq.OrderBy("datetime")
 	return rq, nil
-}
-
-// advancedClauseWithBase prepends a tab's base query to a raw advanced-search
-// clause. It mirrors the prefix the frontend builds before calling
-// AdvancedSearch, so ExportCSV, which receives the base query as separate
-// fields, produces the same clause the grid ran. The field and operator are
-// interpolated into SQL, so both are checked against fixed allowlists; the
-// value is a quoted literal with embedded quotes doubled.
-func advancedClauseWithBase(clause, baseField, baseOp, baseValue string) (string, error) {
-	if baseField == "" {
-		return clause, nil
-	}
-	if !isValidModelField(baseField) {
-		return "", fmt.Errorf("invalid base field: %s", baseField)
-	}
-	if baseField == importIDField {
-		n, err := importIDValue(baseOperator(baseOp), baseValue)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%s = %d AND (%s)", importIDField, n, clause), nil
-	}
-	if baseOp != "=" && baseOp != "LIKE" {
-		return "", fmt.Errorf("invalid base operator: %s", baseOp)
-	}
-	safeVal := strings.ReplaceAll(baseValue, "'", "''")
-	return fmt.Sprintf("%s %s '%s' AND (%s)", baseField, baseOp, safeVal, clause), nil
 }
 
 // quotePostgresReservedWords replaces standalone occurrences of desc, user, and
@@ -1058,16 +1056,9 @@ func (a *App) exportCSVTo(savePath string, req QueryRequest, status func(string)
 	var args []interface{}
 
 	if isAdvancedSearch(req) {
-		if err := query.ValidateRawWhere(req.SearchText); err != nil {
-			return "", err
-		}
-		clause, err := advancedClauseWithBase(req.SearchText, req.BaseField, req.BaseOp, req.BaseValue)
+		rq, err := a.buildAdvancedQuery(req, exportPageSize, 1)
 		if err != nil {
-			return "", fmt.Errorf("building advanced export clause: %w", err)
-		}
-		rq, err := a.buildAdvancedQuery(clause, exportPageSize, 1)
-		if err != nil {
-			return "", err
+			return "", fmt.Errorf("building advanced export query: %w", err)
 		}
 		sqlStr, args = rq.BuildCombined()
 	} else {
@@ -1154,27 +1145,6 @@ func (a *App) GetDistinctValues(field string) (map[string]int64, error) {
 	return a.store.GetDistinctValues(field)
 }
 
-// buildBaseWhere constructs the WHERE clause and argument for a single base query predicate.
-// Mirrors query.Simple: LIKE and NOT LIKE operators wrap the value with % wildcards so that
-// GetFilteredDistinctValues and GetFilteredMinMaxDate match exactly what QueryEvents produces.
-func buildBaseWhere(d query.QueryDialect, baseField, baseOp, baseValue string) (whereClause string, arg interface{}, err error) {
-	col := d.QuoteColumn(baseField)
-	ph := d.Placeholder(1)
-	if baseField == importIDField {
-		n, err := importIDValue(baseOp, baseValue)
-		if err != nil {
-			return "", nil, err
-		}
-		return fmt.Sprintf("%s = %s", col, ph), n, nil
-	}
-	switch baseOp {
-	case "LIKE", "NOT LIKE":
-		return fmt.Sprintf("%s %s %s", col, baseOp, ph), "%" + baseValue + "%", nil
-	default:
-		return fmt.Sprintf("%s %s %s", col, baseOp, ph), baseValue, nil
-	}
-}
-
 // isValidModelField reports whether name is a known log2timeline column.
 func isValidModelField(name string) bool {
 	for _, f := range model.Fields {
@@ -1183,6 +1153,20 @@ func isValidModelField(name string) bool {
 		}
 	}
 	return false
+}
+
+// tabBaseWhere renders a tab's base query as a WHERE fragment for the scoped
+// filter dropdowns and date range. A base is required here.
+func (a *App) tabBaseWhere(baseField, baseOp, baseValue string) (string, []interface{}, error) {
+	if baseField == "" {
+		return "", nil, fmt.Errorf("invalid base field: %s", baseField)
+	}
+	p, err := tabBasePredicate(baseField, baseOp, baseValue)
+	if err != nil {
+		return "", nil, err
+	}
+	where, args := p.WhereClauseFor(a.queryDialect())
+	return where, args, nil
 }
 
 // GetFilteredDistinctValues returns distinct values for a field scoped to a base query (tab filter).
@@ -1194,23 +1178,14 @@ func (a *App) GetFilteredDistinctValues(field, baseField, baseOp, baseValue stri
 	if !isValidModelField(field) {
 		return nil, fmt.Errorf("invalid field: %s", field)
 	}
-	if !isValidModelField(baseField) {
-		return nil, fmt.Errorf("invalid base field: %s", baseField)
-	}
-	switch baseOp {
-	case "=", "!=", "LIKE", "NOT LIKE":
-	default:
-		return nil, fmt.Errorf("invalid operator: %s", baseOp)
-	}
-	d := a.queryDialect()
-	whereClause, arg, err := buildBaseWhere(d, baseField, baseOp, baseValue)
+	whereClause, args, err := a.tabBaseWhere(baseField, baseOp, baseValue)
 	if err != nil {
 		return nil, err
 	}
 	if field == importIDField {
 		whereClause += " AND " + importIDNotNull
 	}
-	return a.store.GetDistinctValuesFiltered(field, whereClause, []interface{}{arg})
+	return a.store.GetDistinctValuesFiltered(field, whereClause, args)
 }
 
 // GetFilteredMinMaxDate returns the date range of events scoped to a base query (tab filter).
@@ -1218,20 +1193,11 @@ func (a *App) GetFilteredMinMaxDate(baseField, baseOp, baseValue string) ([]stri
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
-	if !isValidModelField(baseField) {
-		return nil, fmt.Errorf("invalid base field: %s", baseField)
-	}
-	switch baseOp {
-	case "=", "!=", "LIKE", "NOT LIKE":
-	default:
-		return nil, fmt.Errorf("invalid operator: %s", baseOp)
-	}
-	d := a.queryDialect()
-	whereClause, arg, err := buildBaseWhere(d, baseField, baseOp, baseValue)
+	whereClause, args, err := a.tabBaseWhere(baseField, baseOp, baseValue)
 	if err != nil {
 		return nil, err
 	}
-	min, max, err := a.store.GetMinMaxDateFiltered(whereClause, []interface{}{arg})
+	min, max, err := a.store.GetMinMaxDateFiltered(whereClause, args)
 	if err != nil {
 		return nil, err
 	}
@@ -1258,9 +1224,10 @@ type TimelineBucket struct {
 	NotesCount int64  `json:"notesCount"`
 }
 
-// histogramJunkDateGuard excludes zeroed, pre-epoch, and far-future datetimes
-// from the histogram. It is ANDed with the request's WHERE on both halves.
-const histogramJunkDateGuard = "datetime > '1970-01-01' AND datetime < '2100-01-01'"
+// histogramJunkDateGuard excludes zeroed and far-future datetimes from the
+// histogram; real dates before 1970 stay. It is ANDed with the request's
+// WHERE on both halves.
+const histogramJunkDateGuard = database.PlausibleDateGuard
 
 // GetTimelineHistogram returns evidence and examiner note counts bucketed by
 // time interval. The WHERE is the grid's: buildSimpleQuery in simple mode
@@ -1282,17 +1249,12 @@ func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
 	if isAdvancedSearch(req) {
 		// Filter panel filters, the date range, and bookmark-only are not
 		// applied in advanced mode, matching AdvancedSearch and the export.
-		if err := query.ValidateRawWhere(req.SearchText); err != nil {
-			return nil, err
-		}
-		clause, err := advancedClauseWithBase(req.SearchText, req.BaseField, req.BaseOp, req.BaseValue)
+		rq, err := a.buildAdvancedQuery(req, 0, 1)
 		if err != nil {
-			return nil, fmt.Errorf("building advanced histogram clause: %w", err)
+			return nil, fmt.Errorf("building advanced histogram query: %w", err)
 		}
-		if a.driver == "postgres" {
-			clause = quotePostgresReservedWords(clause)
-		}
-		where = "(" + clause + ")"
+		where, whereArgs = rq.BuildWhere()
+		where = "(" + where + ")"
 	} else {
 		q, err := buildSimpleQuery(req, a.queryDialect(), 0)
 		if err != nil {

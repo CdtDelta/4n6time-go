@@ -2,6 +2,42 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.22.0 (2026-12-28)
+
+Search and the grid now behave the same on SQLite and PostgreSQL, and large timelines page and import faster. Nothing stored changes; no reimport is needed.
+
+### Changed
+
+- **Search ignores case on PostgreSQL too.** Keyword search and the "contains" filters found `PowerShell` for `powershell` on SQLite and nothing on PostgreSQL. Both now ignore case. **A search on PostgreSQL can return more rows than it did in v0.21.0.** Filters with `=` are still exact on both.
+- **Search text is matched as typed.** `%` and `_` were wildcards, so searching for `100%` also found `1000 done`, and `a_b` found `axb`. They are now ordinary characters in keyword search, "contains" filters, and pivot tabs. In advanced (SQL) mode `LIKE` is still the database's own, wildcards included.
+- **Case is ignored for letters outside A to Z on SQLite.** `müller` now finds `MÜLLER`. On PostgreSQL this follows the database's locale: a database created with the C locale still ignores case for A to Z only.
+- **Events with no time come last in the grid on both databases.** SQLite listed them first and PostgreSQL last.
+- **Rows that share a timestamp keep one order.** The grid was sorted by time alone, so rows on the same second could change places between pages, and a row could show twice or not at all while paging. Ties are now broken by row id.
+- **Real dates before 1970 are in the histogram and the date range.** They were left out with the placeholder dates. Still left out: events with no time, 1601-01-01 00:00:00 and earlier, exactly 1970-01-01 00:00:00, and 2100 onward. One real pre-1970 event does widen the chart to reach it.
+- **A pivot tab shows the same base rows in simple and advanced mode.** A tab opened with a "contains" base matched text containing the value in simple mode and only the exact value in advanced mode.
+- **A pivot tab's filter value lists count its examiner notes**, as the grid does. They counted evidence only.
+
+### Fixed
+
+- **A "contains" filter on a number column works on PostgreSQL.** `offset contains 10` failed with "operator does not exist".
+- **A failed count is an error.** When the count behind a page failed, the grid showed the rows under "0 events". It now shows the error.
+
+### Performance
+
+Measured on a synthetic timeline of 1,000,000 events on one machine; your numbers will differ.
+
+- **Grid pages no longer sort the whole timeline.** Every page read all evidence and all examiner notes together and sorted them. A page now reads its slice of the evidence through the datetime index and merges in the matching notes. On SQLite a page in the middle went from 12 s to 0.04 s and the last page from 13 s to under 0.01 s. On PostgreSQL the first and last pages went from about 1 s to 0.01 s; a page in the exact middle is unchanged at about 1.5 s. A keyword search still has to read every row.
+- **PostgreSQL imports use COPY.** 300,000 events took 32 s one row at a time and 4.5 s with COPY, against a local server; over a network the gap is wider. If COPY fails, the batch is inserted the old way, so an error still names the event and the column.
+- **SQLite builds its indexes after a large import** into a new or smaller database, instead of updating seven indexes for every row. 1,000,000 events went from 31 s to 13 s. The progress bar sits at the end of the insert while the indexes are built.
+- **Bulk tag and bulk bookmark** run a few statements for a selection instead of one or two per row.
+- **SQLite waits on a locked database on every connection.** The 5 second wait was set on one pooled connection, so another could fail at once with "database is locked".
+
+### Build and tests
+
+- A tab's base query is built in one place for the grid, the export, the histogram, and the filter lists, in both search modes. The frontend sends it as fields in every mode and no longer assembles SQL.
+- The parity test's list of known SQLite and PostgreSQL differences is empty: all 14 are fixed.
+- New tests walk the grid page by page, at seven page sizes, forward and from the far end, on both databases, and compare the rows and their order with the whole result sorted once.
+
 ## v0.21.0 (2026-12-28)
 
 **Reimport notice.** This release changes how timestamps are read on import. Events already in a database keep what the older version stored. If a database holds EZ Tools data written with a UTC offset other than `+00:00`, L2T CSV rows with a bad date or time, or dynamic CSV or Plaso JSONL rows whose date was not a time, import the source files again into a new database. See "Fixed" for what was wrong.

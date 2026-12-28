@@ -213,6 +213,35 @@ func oraFoldASCII(b []byte) []byte {
 	return out
 }
 
+// oraSimpleCmp applies one simple-mode filter to one cell. LIKE and NOT LIKE
+// there are "contains" on both databases: case is ignored and % and _ in the
+// value are ordinary characters. Advanced mode keeps the database's own LIKE.
+func oraSimpleCmp(d oraDialect, cell interface{}, f oraFilter) oraTV {
+	switch f.op {
+	case "LIKE":
+		return oraContains(cell, f.value, false)
+	case "NOT LIKE":
+		return oraContains(cell, f.value, true)
+	}
+	return oraCmp(d, cell, f.op, oraFilterLit(f))
+}
+
+// oraContains reports whether a cell's text contains value, ignoring case.
+// A NULL cell is unknown. An integer cell is compared as its digits.
+func oraContains(cell interface{}, value string, negate bool) oraTV {
+	var text string
+	switch c := cell.(type) {
+	case string:
+		text = c
+	case int64:
+		text = strconv.FormatInt(c, 10)
+	default:
+		return oraUnknown
+	}
+	found := strings.Contains(strings.ToLower(text), strings.ToLower(value))
+	return oraOf(found != negate)
+}
+
 // oraFilter is one simple-mode filter as the user enters it.
 type oraFilter struct {
 	field, op, value string
@@ -402,7 +431,7 @@ func oraSimpleBody(d oraDialect, c mxCase, row oraRow) oraTV {
 			group = oraFalse
 		}
 		for _, f := range c.filters {
-			t := oraCmp(d, row.cells[f.field], f.op, oraFilterLit(f))
+			t := oraSimpleCmp(d, row.cells[f.field], f)
 			if c.logic == "OR" {
 				group = oraOr(group, t)
 			} else {
@@ -414,7 +443,7 @@ func oraSimpleBody(d oraDialect, c mxCase, row oraRow) oraTV {
 	if c.search != "" {
 		kw := oraFalse
 		for _, col := range oraKeywordCols {
-			kw = oraOr(kw, oraCmp(d, row.cells[col], "LIKE", oraText("%"+c.search+"%")))
+			kw = oraOr(kw, oraContains(row.cells[col], c.search, false))
 		}
 		body = oraAnd(body, kw)
 	}

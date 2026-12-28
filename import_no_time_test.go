@@ -63,7 +63,7 @@ func TestImportNoTimeIsTheSameOnBothDatabases(t *testing.T) {
 		}
 
 		// Advanced search finds the undated events on both databases.
-		undated, err := app.AdvancedSearch("datetime IS NULL", 1, 100)
+		undated, err := app.AdvancedSearch(advancedReq("datetime IS NULL", 1, 100))
 		if err != nil {
 			t.Fatalf("AdvancedSearch(datetime IS NULL): %v", err)
 		}

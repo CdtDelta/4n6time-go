@@ -7,7 +7,7 @@ import {importer} from '../models';
 
 export function AddExaminerNote(arg1:string,arg2:string):Promise<number>;
 
-export function AdvancedSearch(arg1:string,arg2:number,arg3:number):Promise<main.QueryResponse>;
+export function AdvancedSearch(arg1:main.QueryRequest):Promise<main.QueryResponse>;
 
 export function BulkAddTag(arg1:Array<number>,arg2:string):Promise<Array<database.BulkEditRow>>;
 

@@ -94,3 +94,111 @@ func sqliteBulkSetColor(tx *sql.Tx, table, idCol string, ids []int64, color stri
 	}
 	return out, nil
 }
+
+// bulkPlaceholders returns "p1,p2,..." for n parameters numbered from start
+// in the dialect's placeholder style.
+func bulkPlaceholders(d Dialect, start, n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = d.Placeholder(start + i)
+	}
+	return strings.Join(parts, ",")
+}
+
+func idArgs(ids []int64, leading ...interface{}) []interface{} {
+	args := append([]interface{}{}, leading...)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	return args
+}
+
+// bulkSetBookmark sets bookmark on the rows of table whose idCol is in ids:
+// one UPDATE per chunk of ids inside one transaction, where it used to be
+// one UPDATE per row.
+func bulkSetBookmark(conn *sql.DB, d Dialect, table, idCol string, ids []int64, bookmark int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := conn.Begin()
+	if err != nil {
+		return fmt.Errorf("beginning transaction: %w", err)
+	}
+	defer tx.Rollback()
+	for _, chunk := range chunkIDs(ids, sqliteBulkChunk) {
+		q := "UPDATE " + table + " SET bookmark = " + d.Placeholder(1) + " WHERE " + idCol + " IN (" + bulkPlaceholders(d, 2, len(chunk)) + ")"
+		noteBulkUpdate(q)
+		if _, err := tx.Exec(q, idArgs(chunk, bookmark)...); err != nil {
+			return fmt.Errorf("updating bookmark: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// bulkAddTag appends tag to the log2timeline rows in ids, skipping a row that
+// already has it, and returns each row's ID, new tag, and color in the order
+// of ids.
+//
+// The new tag list is worked out in Go, because appendTagDedup trims each
+// existing tag and compares with Unicode case folding, which SQL cannot do
+// the same way on both databases. But rows are read a chunk at a time, and
+// the rows of a chunk that end up with the same tag list are written with one
+// UPDATE. A selection usually has one or two distinct tag lists, so tagging
+// thousands of rows is a handful of statements where it used to be two per row.
+func bulkAddTag(conn *sql.DB, d Dialect, ids []int64, tag string) ([]BulkEditRow, error) {
+	if len(ids) == 0 || tag == "" {
+		return nil, nil
+	}
+	idCol := d.IDColumn()
+	tx, err := conn.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("beginning transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	byID := make(map[int64]BulkEditRow, len(ids))
+	for _, chunk := range chunkIDs(ids, sqliteBulkChunk) {
+		rows, err := tx.Query("SELECT "+idCol+", tag, color FROM log2timeline WHERE "+idCol+" IN ("+bulkPlaceholders(d, 1, len(chunk))+")", idArgs(chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("reading tags: %w", err)
+		}
+		current, err := scanBulkRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		// Group the rows by the tag list they will have, in first-seen order.
+		var order []string
+		groups := map[string][]int64{}
+		for _, r := range current {
+			newTag := appendTagDedup(r.Tag, tag)
+			if _, ok := groups[newTag]; !ok {
+				order = append(order, newTag)
+			}
+			groups[newTag] = append(groups[newTag], r.ID)
+			r.Tag = newTag
+			byID[r.ID] = r
+		}
+		for _, newTag := range order {
+			group := groups[newTag]
+			q := "UPDATE log2timeline SET tag = " + d.Placeholder(1) + " WHERE " + idCol + " IN (" + bulkPlaceholders(d, 2, len(group)) + ")"
+			noteBulkUpdate(q)
+			if _, err := tx.Exec(q, idArgs(group, newTag)...); err != nil {
+				return nil, fmt.Errorf("updating tags: %w", err)
+			}
+		}
+	}
+
+	out := make([]BulkEditRow, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		r, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("reading tag for event %d: %w", id, sql.ErrNoRows)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, r)
+		}
+	}
+	return out, tx.Commit()
+}

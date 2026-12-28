@@ -109,14 +109,23 @@ func sqliteFileURI(path string) (string, error) {
 	return "file://" + (&url.URL{Path: p}).EscapedPath(), nil
 }
 
-// sqliteDSN returns the path unchanged unless it contains a "?". The driver
-// takes everything after a "?" as options, so such a path would open, or
-// create, a different file; a file: URI escapes it.
+// sqliteBusyTimeout is how long a connection waits on a locked database
+// before it gives up with SQLITE_BUSY.
+const sqliteBusyTimeout = "_pragma=busy_timeout(5000)"
+
+// sqliteDSN returns path as a file: URI that sets the busy timeout. The
+// timeout is in the connection string because database/sql keeps a pool: a
+// PRAGMA run once reaches one connection, and the others would fail at once
+// on a locked database. The URI also escapes a "?" in the path, which the
+// driver would otherwise read as the start of its options and so open, or
+// create, a different file.
 func sqliteDSN(path string) string {
-	if strings.Contains(path, "?") {
-		if uri, err := sqliteFileURI(path); err == nil {
-			return uri
-		}
+	if path == "" || strings.HasPrefix(path, ":memory:") || strings.HasPrefix(path, "file:") {
+		return path
 	}
-	return path
+	uri, err := sqliteFileURI(path)
+	if err != nil {
+		return path
+	}
+	return uri + "?" + sqliteBusyTimeout
 }

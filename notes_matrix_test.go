@@ -130,7 +130,7 @@ func mxGolden() []mxGoldenCase {
 		{id: "S5", label: "desc pivot base desc = 'beacon to c2' (simple)", why: "a compatible base applies to notes",
 			c: mxCase{mode: "simple", logic: "AND", base: base("desc", "beacon to c2")}, sqlite: mxExp("E09", "N1")},
 		{id: "S6", label: "keyword 'beacon' (simple)", why: "keyword search filters notes too",
-			c: mxCase{mode: "simple", logic: "AND", search: "beacon"}, sqlite: mxExp("E02 E05 E09 E12", "N1 N5"), pg: pgOf("E02 E09", "N1")},
+			c: mxCase{mode: "simple", logic: "AND", search: "beacon"}, sqlite: mxExp("E02 E05 E09 E12", "N1 N5")},
 
 		{id: "G1", label: "NOT host = 'WS1' (advanced)", why: "NOT of unknown stays unknown, so notes drop",
 			c: adv(oraNotExpr{oraCmpExpr{"host", "=", "WS1"}}), sqlite: mxExp("E04 E05 E06 E09 E10 E11 E13 E14", "")},
@@ -149,8 +149,8 @@ func mxGolden() []mxGoldenCase {
 		{id: "G7", label: "desc pivot base + OR filter (simple)", why: "N1 is satisfied by its RED color under OR",
 			c:      mxCase{mode: "simple", logic: "OR", base: base("desc", "beacon to c2"), filters: []oraFilter{host("WS1"), color("RED")}},
 			sqlite: mxExp("", "N1")},
-		{id: "G8", label: "keyword 'BEACON' (simple)", why: "keyword case folding differs by dialect",
-			c: mxCase{mode: "simple", logic: "AND", search: "BEACON"}, sqlite: mxExp("E02 E05 E09 E12", "N1 N5"), pg: pgOf("E05", "")},
+		{id: "G8", label: "keyword 'BEACON' (simple)", why: "keyword search ignores case on both dialects",
+			c: mxCase{mode: "simple", logic: "AND", search: "BEACON"}, sqlite: mxExp("E02 E05 E09 E12", "N1 N5")},
 		{id: "G9", label: "bookmark-only + date range (simple)", why: "bookmark-only and the date range are ANDed",
 			c: withDates(mxCase{mode: "simple", logic: "AND", bookmarkOnly: true}), sqlite: mxExp("E06 E13", "N1")},
 		{id: "G10", label: "host = WS2 OR user = bob, bookmark-only (simple)", why: "bookmark-only is ANDed outside the OR group",
@@ -179,9 +179,9 @@ func mxGolden() []mxGoldenCase {
 			c:   simple("AND", oraFilter{"desc", "=", "phone call with HR"}), sqlite: mxExp("", "N6"),
 			hist: "[2025-06-30 23:00:00:0/1]"},
 		{id: "G19", label: "desc LIKE beacon, date range (simple)",
-			why: "the explicit range sets a daily window, so N1 (2025-03-01) shows beside E05 and N5; PostgreSQL matches only N1",
-			c:   withDates(simple("AND", oraFilter{"desc", "LIKE", "beacon"})), sqlite: mxExp("E05", "N1 N5"), pg: pgOf("", "N1"),
-			hist: "[2025-03-01:0/1 2025-03-02:1/1]", pgHist: "[2025-03-01:0/1]"},
+			why: "the explicit range sets a daily window, so N1 (2025-03-01) shows beside E05 and N5",
+			c:   withDates(simple("AND", oraFilter{"desc", "LIKE", "beacon"})), sqlite: mxExp("E05", "N1 N5"),
+			hist: "[2025-03-01:0/1 2025-03-02:1/1]"},
 		{id: "G20", label: "date range 2025-06-30 to 2025-06-30 (simple)",
 			why:    "N7 was stored as a pasted 2025-06-30T18:00:00Z and must read as 2025-06-30 18:00:00, inside a range that ends on its own day",
 			c:      mxCase{mode: "simple", logic: "AND", dateFrom: "2025-06-30", dateTo: "2025-06-30"},
@@ -350,16 +350,6 @@ func mxSimpleRequest(c mxCase) QueryRequest {
 	return req
 }
 
-// mxAdvancedGridClause builds the clause the frontend sends to AdvancedSearch:
-// the base prefix, then the typed clause in parentheses.
-func mxAdvancedGridClause(c mxCase) string {
-	clause := c.expr.sql()
-	if c.base.field != "" {
-		clause = c.base.field + " = " + oraAdvSQL(c.base.field, c.base.value) + " AND (" + clause + ")"
-	}
-	return clause
-}
-
 // mxExportRequest is the request ExportCSV receives. Advanced exports carry the
 // typed clause and the base fields separately, as the frontend sends them.
 func mxExportRequest(c mxCase) QueryRequest {
@@ -428,7 +418,9 @@ func mxFetchGrid(app *App, c mxCase) ([]*model.Event, int64, error) {
 		var res *QueryResponse
 		var err error
 		if c.mode == "advanced" {
-			res, err = app.AdvancedSearch(mxAdvancedGridClause(c), page, mxPageSize)
+			req := mxExportRequest(c)
+			req.Page, req.PageSize = page, mxPageSize
+			res, err = app.AdvancedSearch(req)
 		} else {
 			req := mxSimpleRequest(c)
 			req.Page = page
@@ -1177,7 +1169,7 @@ func mxSemantics() []string {
 		"Date range: sent as QueryRequest.DateFrom and DateTo, normalized with normalizeDate (DateTo to the end of its period), and ANDed outside the filter group.",
 		"Bookmark-only: bookmark = 1 (QueryEvents). Spec: ANDed outside the filter group.",
 		"Tab base: field = value, ANDed outside the filter group (spec and SetBase). Source, desc, host, and sourcetype bases are exercised.",
-		"Advanced mode: the clause runs verbatim after the base prefix field = 'v' AND (clause), as advancedClauseWithBase builds it. ORDER BY datetime is added by the app. Datetime literals are not normalized.",
+		"Advanced mode: the clause runs verbatim after the tab base, (base) AND (clause), as buildAdvancedQuery builds it. ORDER BY datetime is added by the app. Datetime literals are not normalized.",
 		"Advanced clauses use SQL semantics: NOT (unknown) is unknown; IN is an OR of equalities; BETWEEN is inclusive.",
 		"Evidence rows: empty text is stored as '' (not NULL); import_id is NULL when 0. Notes: every column except datetime, source, sourcetype, desc, tag, color, and bookmark is NULL.",
 		"Export: same filters and base as the grid, ordered by datetime. Compared as a multiset of (datetime, source, desc). Count: TotalCount, compared with the number of returned rows.",
