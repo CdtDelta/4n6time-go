@@ -252,7 +252,14 @@ func (db *SQLiteStore) GetImports() ([]model.ImportRecord, error) {
 		}
 		records = append(records, rec)
 	}
-	return records, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := attachImportSummaries(db.conn, records); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 // GetImport returns one import record, or nil with no error when the ID does not exist.
@@ -265,7 +272,11 @@ func (db *SQLiteStore) GetImport(id int64) (*model.ImportRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rec, nil
+	one := []model.ImportRecord{rec}
+	if err := attachImportSummaries(db.conn, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
@@ -361,7 +372,14 @@ func (db *PostgresStore) GetImports() ([]model.ImportRecord, error) {
 		}
 		records = append(records, rec)
 	}
-	return records, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := attachImportSummaries(db.conn, records); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 // GetImport returns one import record, or nil with no error when the ID does not exist.
@@ -374,7 +392,11 @@ func (db *PostgresStore) GetImport(id int64) (*model.ImportRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rec, nil
+	one := []model.ImportRecord{rec}
+	if err := attachImportSummaries(db.conn, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 // pgScanImport scans one l2t_imports row. imported_at is a TIMESTAMP, so it is

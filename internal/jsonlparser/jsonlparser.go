@@ -12,6 +12,7 @@ import (
 
 	"github.com/cdtdelta/4n6time/internal/model"
 	"github.com/cdtdelta/4n6time/internal/textutil"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // ReadResult contains the outcome of a JSONL import operation.
@@ -766,27 +767,16 @@ func mapTimestampDescToMACB(desc string) string {
 	return result
 }
 
-// normalizeDatetime converts various datetime string formats to "YYYY-MM-DD HH:MM:SS"
-// for consistency with CSV imports and proper date range filtering.
+// normalizeDatetime converts a datetime string to "YYYY-MM-DD HH:MM:SS" in
+// UTC. "Not a time" and other empty markers become an empty string. Text that
+// is not a time comes back unchanged: the import gate stores that event with
+// no time, counts it, and keeps the text.
 func normalizeDatetime(dt string) string {
-	if dt == "" || dt == "Not a time" {
+	normalized, kind := timeparse.Normalize(dt)
+	if kind == timeparse.Invalid {
 		return dt
 	}
-	// Try common ISO formats and normalize to space-separated
-	formats := []string{
-		"2006-01-02T15:04:05+00:00",
-		"2006-01-02T15:04:05Z",
-		"2006-01-02T15:04:05-07:00",
-		"2006-01-02T15:04:05.000000+00:00",
-		"2006-01-02T15:04:05",
-	}
-	for _, f := range formats {
-		if t, err := time.Parse(f, dt); err == nil {
-			return t.UTC().Format("2006-01-02 15:04:05")
-		}
-	}
-	// Already in correct format or unknown, return as-is
-	return dt
+	return normalized
 }
 
 // getStr safely extracts a string from a raw JSON map.

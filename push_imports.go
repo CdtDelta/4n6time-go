@@ -37,6 +37,11 @@ func copyImportRecords(src, dst database.Store, logf importer.Logger) (map[int64
 			return nil, fmt.Errorf("creating import record for %s: %w", rec.Filename, err)
 		}
 		idMap[rec.ID] = newID
+		if rec.Summary != nil {
+			if err := dst.SaveImportSummary(newID, *rec.Summary); err != nil {
+				return nil, fmt.Errorf("copying the import summary for %s: %w", rec.Filename, err)
+			}
+		}
 
 		switch rec.Status {
 		case model.ImportStatusComplete, model.ImportStatusFailed:

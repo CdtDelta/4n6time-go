@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // L2T CSV header as defined in the original log2timeline format.
@@ -362,7 +362,7 @@ func WriteSavedQueries(path string, queries []SavedQueryEntry) error {
 //	12=filename, 13=inode, 14=notes, 15=format, 16=extra
 func rowToEvent(row []string) *model.Event {
 	return &model.Event{
-		Datetime:       reformatDate(safeIndex(row, 0)) + " " + reformatTime(safeIndex(row, 1)),
+		Datetime:       l2tDatetime(safeIndex(row, 0), safeIndex(row, 1)),
 		Timezone:       safeIndex(row, 2),
 		MACB:           safeIndex(row, 3),
 		Source:         safeIndex(row, 4),
@@ -395,28 +395,44 @@ func safeIndex(row []string, i int) string {
 	return ""
 }
 
-// reformatDate converts MM/DD/YYYY to YYYY-MM-DD.
-// Returns "0000-00-00" if the format doesn't match.
+// l2tLayouts are the date and time forms of an L2T CSV row, joined by one
+// space: the date as MM/DD/YYYY (or already YYYY-MM-DD) and the time as
+// HH:MM:SS. A one-digit hour is accepted and stored padded.
+var l2tLayouts = []string{
+	"01/02/2006 15:04:05",
+	"2006-01-02 15:04:05",
+	"1/2/2006 15:04:05",
+}
+
+// l2tDatetime builds the stored datetime from an L2T CSV row's date and time
+// columns. Both must be real: a good date with a bad time is not given a
+// made-up midnight. When both are empty or a zero date, the result is empty
+// (no time). Anything else comes back as the two values as written, and the
+// import gate stores that event with no time, counts it, and keeps the text.
+func l2tDatetime(dateStr, timeStr string) string {
+	dateStr, timeStr = strings.TrimSpace(dateStr), strings.TrimSpace(timeStr)
+	if timeparse.IsEmpty(dateStr) && (timeparse.IsEmpty(timeStr) || timeStr == "00:00:00") {
+		return ""
+	}
+	raw := strings.TrimSpace(dateStr + " " + timeStr)
+	t, kind := timeparse.ParseIn(raw, l2tLayouts...)
+	switch kind {
+	case timeparse.Valid:
+		return timeparse.Format(t)
+	case timeparse.Empty:
+		return ""
+	}
+	return raw
+}
+
+// reformatDate converts an L2T CSV date to YYYY-MM-DD for the date filter. It
+// returns "0000-00-00" when the value is not a date, which no range includes.
 func reformatDate(dateStr string) string {
-	t, err := time.Parse("01/02/2006", dateStr)
-	if err != nil {
-		// Also try YYYY-MM-DD in case it's already in the right format
-		if _, err2 := time.Parse("2006-01-02", dateStr); err2 == nil {
-			return dateStr
-		}
+	t, kind := timeparse.ParseIn(strings.TrimSpace(dateStr)+" 00:00:00", l2tLayouts...)
+	if kind != timeparse.Valid {
 		return "0000-00-00"
 	}
 	return t.Format("2006-01-02")
-}
-
-// reformatTime validates HH:MM:SS format.
-// Returns "00:00:00" if the format doesn't match.
-func reformatTime(timeStr string) string {
-	_, err := time.Parse("15:04:05", timeStr)
-	if err != nil {
-		return "00:00:00"
-	}
-	return timeStr
 }
 
 // nullStripper wraps a reader and strips null bytes from the stream.

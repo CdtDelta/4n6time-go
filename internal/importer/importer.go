@@ -473,6 +473,10 @@ func importEZTools(path string, store database.Store, p *Progress) (int, error) 
 	if err != nil {
 		return 0, fmt.Errorf("reading EZ Tools CSV: %w", err)
 	}
+	p.setUnparseable(result.UnparseableTimestamps)
+	if p != nil {
+		p.UnparseableExamples = result.UnparseableExamples
+	}
 	p.status(fmt.Sprintf("Importing %s data...", result.Tool), result.Count)
 	return insertEvents(store, result.Events, p)
 }

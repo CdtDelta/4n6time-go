@@ -6,10 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // Tool type constants for detected EZ Tool CSV formats.
@@ -61,6 +61,12 @@ type ReadResult struct {
 	Count    int
 	Excluded int
 	Tool     string
+	// UnparseableTimestamps counts timestamp column values that were not
+	// empty and not a time. Each one produced no event.
+	UnparseableTimestamps int
+	// UnparseableExamples describes up to maxExamples of them, as
+	// `row N, column C: "value"`.
+	UnparseableExamples []string
 }
 
 // DetectTool reads the CSV header of a file and returns the detected EZ Tool
@@ -154,7 +160,8 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		}
 		rowNum++
 
-		events := expandRow(tool, row, colIndex, header, tsColumns)
+		events, bad := expandRow(tool, row, colIndex, header, tsColumns)
+		result.addUnparseable(rowNum, bad)
 		if len(events) == 0 {
 			result.Excluded++
 			continue
@@ -214,6 +221,7 @@ func ReadDirectory(dirPath string, onProgress func(int)) (*ReadResult, error) {
 		combined.Events = append(combined.Events, res.Events...)
 		combined.Count += res.Count
 		combined.Excluded += res.Excluded
+		combined.UnparseableTimestamps += res.UnparseableTimestamps
 		totalCount += res.Count
 	}
 
@@ -454,7 +462,10 @@ func timestampColumnsForTool(tool string) []string {
 	case ToolAmcacheDeviceContainers:
 		return []string{"KeyLastWriteTimestamp"}
 	case ToolAmcacheDevicePnps:
-		return []string{"KeyLastWriteTimestamp", "DriverVerDate"}
+		// DriverVerDate is a date with no time (06-21-2006), so it is not a
+		// timestamp column: an event at a made-up midnight would mislead. It
+		// is kept in the extra field.
+		return []string{"KeyLastWriteTimestamp"}
 	case ToolAmcacheDriveBinaries:
 		return []string{"KeyLastWriteTimestamp", "DriverTimeStamp", "DriverLastWriteTime"}
 	case ToolAmcacheDriverPackages:
@@ -556,59 +567,31 @@ func deriveMACB(colName string) string {
 	return "...."
 }
 
-// normalizeDatetime converts various datetime formats to "YYYY-MM-DD HH:MM:SS".
-// Handles EZ Tool formats: "YYYY-MM-DD HH:MM:SS.nnnnnnn" and "MM/DD/YYYY HH:MM:SS +HH:MM".
-func normalizeDatetime(dt string) string {
-	dt = strings.TrimSpace(strings.TrimRight(dt, "\r"))
-
-	if dt == "" || dt == "0001-01-01 00:00:00" {
-		return ""
-	}
-
-	// Check for "0001-01-01" prefix (with any time or fractional seconds)
-	if strings.HasPrefix(dt, "0001-01-01") {
-		return ""
-	}
-
-	// Handle MM/DD/YYYY HH:MM:SS +HH:MM format (SrumECmd ExeTimestamp)
-	if len(dt) > 10 && dt[2] == '/' && dt[5] == '/' {
-		return normalizeSlashDate(dt)
-	}
-
-	// Standard YYYY-MM-DD HH:MM:SS with optional fractional seconds
-	// Strip fractional seconds
-	if idx := strings.Index(dt, "."); idx > 10 {
-		dt = dt[:idx]
-	}
-
-	// Trim to 19 chars if longer
-	if len(dt) > 19 {
-		dt = dt[:19]
-	}
-
-	// Validate basic format
-	if len(dt) == 19 && dt[4] == '-' && dt[7] == '-' && dt[10] == ' ' {
-		return dt
-	}
-
-	return ""
+// slashLayouts are the month-first slash forms EZ Tools write (SrumECmd's
+// ExeTimestamp, for one), with and without a UTC offset. The general layouts
+// have no slash dates because month and day order is a guess elsewhere; here
+// the tool is known.
+var slashLayouts = []string{
+	"01/02/2006 15:04:05 Z07:00",
+	"01/02/2006 15:04:05Z07:00",
+	"01/02/2006 15:04:05",
 }
 
-// normalizeSlashDate handles MM/DD/YYYY HH:MM:SS +HH:MM format.
-var slashDateRe = regexp.MustCompile(`^(\d{2})/(\d{2})/(\d{4})\s+(\d{2}:\d{2}:\d{2})`)
-
-func normalizeSlashDate(dt string) string {
-	m := slashDateRe.FindStringSubmatch(dt)
-	if m == nil {
-		return ""
+// normalizeDatetime converts an EZ Tools timestamp to the stored form,
+// "YYYY-MM-DD HH:MM:SS" in UTC. A UTC offset is applied, not dropped. The
+// kind says whether the value was a time, an empty marker such as
+// 0001-01-01, or text that is not a time; the string is empty unless it is
+// valid.
+func normalizeDatetime(dt string) (string, timeparse.Kind) {
+	dt = strings.TrimSpace(dt)
+	if len(dt) > 5 && dt[2] == '/' && dt[5] == '/' {
+		t, kind := timeparse.ParseIn(dt, slashLayouts...)
+		if kind != timeparse.Valid {
+			return "", kind
+		}
+		return timeparse.Format(t), timeparse.Valid
 	}
-	month, day, year, time := m[1], m[2], m[3], m[4]
-	result := year + "-" + month + "-" + day + " " + time
-	// Check for 0001-01-01
-	if strings.HasPrefix(result, "0001-01-01") {
-		return ""
-	}
-	return result
+	return timeparse.Normalize(dt)
 }
 
 // isEmptyTimestamp returns true if the timestamp value should be skipped.
@@ -631,16 +614,18 @@ func isEmptyTimestamp(val string) bool {
 }
 
 // expandRow generates one Event per non-empty timestamp column for the given row.
-func expandRow(tool string, row []string, colIndex map[string]int, header []string, tsColumns []string) []*model.Event {
-	var events []*model.Event
+func expandRow(tool string, row []string, colIndex map[string]int, header []string, tsColumns []string) (events []*model.Event, bad []badTimestamp) {
 
 	for _, tsCol := range tsColumns {
 		rawTS := colVal(row, colIndex, tsCol)
 		if isEmptyTimestamp(rawTS) {
 			continue
 		}
-		dt := normalizeDatetime(rawTS)
-		if dt == "" {
+		dt, kind := normalizeDatetime(rawTS)
+		if kind == timeparse.Invalid {
+			bad = append(bad, badTimestamp{column: tsCol, value: rawTS})
+		}
+		if kind != timeparse.Valid {
 			continue
 		}
 
@@ -654,7 +639,33 @@ func expandRow(tool string, row []string, colIndex map[string]int, header []stri
 		events = append(events, e)
 	}
 
-	return events
+	return events, bad
+}
+
+// badTimestamp is a timestamp column value that is not empty and not a time.
+type badTimestamp struct {
+	column string
+	value  string
+}
+
+// maxExamples caps the unparseable-value examples kept per file.
+const maxExamples = 10
+
+// addUnparseable counts the bad timestamp values of one row and keeps the
+// first few as examples for the log.
+func (r *ReadResult) addUnparseable(rowNum int, bad []badTimestamp) {
+	r.UnparseableTimestamps += len(bad)
+	for _, b := range bad {
+		if len(r.UnparseableExamples) >= maxExamples {
+			return
+		}
+		value := strings.Join(strings.Fields(b.value), " ")
+		if len(value) > 80 {
+			value = value[:80]
+		}
+		r.UnparseableExamples = append(r.UnparseableExamples,
+			fmt.Sprintf(`row %d, column %s: "%s"`, rowNum, b.column, value))
+	}
 }
 
 // mapFieldsForTool maps CSV columns to Event struct fields based on the detected tool.
@@ -949,7 +960,7 @@ func extraColumnsForTool(tool string) []string {
 	case ToolAmcacheDevicePnps:
 		return []string{"ClassGuid", "Compid", "ContainerId", "DriverId", "DriverPackageStrongName",
 			"Enumerator", "HWID", "Inf", "InstallState", "MatchingId", "Model", "Provider",
-			"Service", "Stackid", "ProblemCode"}
+			"Service", "Stackid", "ProblemCode", "DriverVerDate"}
 	case ToolAmcacheDriveBinaries:
 		return []string{"DriverInBox", "DriverIsKernelMode", "DriverSigned", "DriverCheckSum",
 			"DriverId", "DriverPackageStrongName", "DriverType", "ImageSize", "Inf", "Service",

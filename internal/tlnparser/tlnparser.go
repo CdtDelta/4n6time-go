@@ -6,9 +6,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // ReadResult contains the outcome of a TLN import operation.
@@ -151,17 +151,23 @@ func parseTLNLine(parts []string, fieldCount int) (*model.Event, error) {
 	e := &model.Event{}
 
 	// Time: Unix epoch seconds
-	epoch, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("invalid timestamp: %s", parts[0])
-	}
-
-	// Zero means no time; negative values are real dates before 1970.
-	if epoch != 0 {
-		t := time.Unix(epoch, 0).UTC()
-		e.Datetime = t.Format("2006-01-02 15:04:05")
-	} else {
-		e.Datetime = "Not a time"
+	// Zero means no time; negative values are real dates before 1970. A
+	// time that is not a number, or is too large to be a date, is kept as
+	// written: the import gate stores the line with no time, counts it, and
+	// keeps the text, so the line is not dropped.
+	raw := strings.TrimSpace(parts[0])
+	epoch, err := strconv.ParseInt(raw, 10, 64)
+	switch {
+	case err != nil:
+		e.Datetime = raw
+	case epoch == 0:
+		e.Datetime = ""
+	default:
+		if dt, ok := timeparse.FromUnix(epoch); ok {
+			e.Datetime = dt
+		} else {
+			e.Datetime = raw
+		}
 	}
 
 	// Source

@@ -209,7 +209,9 @@ function EventDetail({ event, onUpdate, onClose, height, searchText, onToggleBoo
             <div key={group.label} className="detail-group">
               <div className="detail-group-label">{group.label}</div>
               {group.fields.map(f => {
-                const val = event[f.key]
+                // An event with no time has an empty datetime; say so
+                // instead of leaving the field out.
+                const val = f.key === 'datetime' && !event.datetime ? 'Not a time' : event[f.key]
                 if (val === undefined || val === null || val === '' || val === -1) return null
                 return (
                   <div key={f.key} className="detail-field">

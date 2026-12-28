@@ -461,6 +461,30 @@ export namespace model {
 	        this.import_id = source["import_id"];
 	    }
 	}
+	export class ImportSummary {
+	    dated: number;
+	    undated: number;
+	    unparseable: number;
+	    out_of_range: number;
+	    text_cleaned: number;
+	    earliest: string;
+	    latest: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dated = source["dated"];
+	        this.undated = source["undated"];
+	        this.unparseable = source["unparseable"];
+	        this.out_of_range = source["out_of_range"];
+	        this.text_cleaned = source["text_cleaned"];
+	        this.earliest = source["earliest"];
+	        this.latest = source["latest"];
+	    }
+	}
 	export class ImportRecord {
 	    id: number;
 	    filename: string;
@@ -470,6 +494,7 @@ export namespace model {
 	    event_count: number;
 	    status: string;
 	    error_message: string;
+	    summary?: ImportSummary;
 	
 	    static createFrom(source: any = {}) {
 	        return new ImportRecord(source);
@@ -485,7 +510,26 @@ export namespace model {
 	        this.event_count = source["event_count"];
 	        this.status = source["status"];
 	        this.error_message = source["error_message"];
+	        this.summary = this.convertValues(source["summary"], ImportSummary);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

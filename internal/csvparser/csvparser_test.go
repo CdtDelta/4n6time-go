@@ -455,21 +455,37 @@ func TestReformatDate(t *testing.T) {
 	}
 }
 
-func TestReformatTime(t *testing.T) {
+// TestL2TDatetime covers the date and time columns of an L2T CSV row. Both
+// must be real. A value that is not a time comes back as written, for the
+// import gate to count and store with no time.
+func TestL2TDatetime(t *testing.T) {
 	tests := []struct {
-		input    string
-		expected string
+		date, time string
+		expected   string
 	}{
-		{"10:30:00", "10:30:00"},
-		{"23:59:59", "23:59:59"},
-		{"garbage", "00:00:00"},
-		{"", "00:00:00"},
+		{"02/03/2024", "10:30:00", "2024-02-03 10:30:00"},
+		{"2024-02-03", "23:59:59", "2024-02-03 23:59:59"},
+		// A one-digit hour is padded, so it sorts correctly.
+		{"02/03/2024", "1:02:03", "2024-02-03 01:02:03"},
+		{"2/3/2024", "10:30:00", "2024-02-03 10:30:00"},
+		// No time at all.
+		{"", "", ""},
+		{"00/00/0000", "00:00:00", ""},
+		{"0000-00-00", "00:00:00", ""},
+		{"-", "-", ""},
+		// A real date with a bad time gets no made-up midnight.
+		{"02/03/2024", "25:00:00", "02/03/2024 25:00:00"},
+		{"02/03/2024", "garbage", "02/03/2024 garbage"},
+		{"02/03/2024", "", "02/03/2024"},
+		// A bad date is not turned into 0000-00-00.
+		{"13/45/2024", "10:30:00", "13/45/2024 10:30:00"},
+		{"garbage", "10:30:00", "garbage 10:30:00"},
 	}
 
 	for _, tc := range tests {
-		got := reformatTime(tc.input)
+		got := l2tDatetime(tc.date, tc.time)
 		if got != tc.expected {
-			t.Errorf("reformatTime(%q) = %q, want %q", tc.input, got, tc.expected)
+			t.Errorf("l2tDatetime(%q, %q) = %q, want %q", tc.date, tc.time, got, tc.expected)
 		}
 	}
 }

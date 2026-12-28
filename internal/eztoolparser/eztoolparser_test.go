@@ -1,6 +1,7 @@
 package eztoolparser
 
 import (
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 	"os"
 	"path/filepath"
 	"strings"
@@ -625,21 +626,70 @@ func TestNormalizeDatetime(t *testing.T) {
 	tests := []struct {
 		input    string
 		expected string
+		kind     timeparse.Kind
 	}{
-		{"2026-02-02 17:47:29.9004489", "2026-02-02 17:47:29"},
-		{"2026-02-02 17:47:29", "2026-02-02 17:47:29"},
-		{"02/11/2088 03:51:29 +00:00", "2088-02-11 03:51:29"},
-		{"", ""},
-		{"0001-01-01 00:00:00", ""},
-		{"0001-01-01 00:00:00.0000000", ""},
-		{"   ", ""},
+		{"2026-02-02 17:47:29.9004489", "2026-02-02 17:47:29", timeparse.Valid},
+		{"2026-02-02 17:47:29", "2026-02-02 17:47:29", timeparse.Valid},
+		{"02/11/2088 03:51:29 +00:00", "2088-02-11 03:51:29", timeparse.Valid},
+		// A non-zero offset is applied (it was dropped before v0.21.0).
+		{"02/03/2024 10:00:00 -05:00", "2024-02-03 15:00:00", timeparse.Valid},
+		{"02/03/2024 23:30:00 +02:00", "2024-02-03 21:30:00", timeparse.Valid},
+		{"02/03/2024 10:00:00", "2024-02-03 10:00:00", timeparse.Valid},
+		// ISO forms are accepted (the event was dropped before v0.21.0).
+		{"2024-02-03T10:00:00Z", "2024-02-03 10:00:00", timeparse.Valid},
+		{"2024-02-03T10:00:00.1234567+01:00", "2024-02-03 09:00:00", timeparse.Valid},
+		{"", "", timeparse.Empty},
+		{"0001-01-01 00:00:00", "", timeparse.Empty},
+		{"0001-01-01 00:00:00.0000000", "", timeparse.Empty},
+		{"01/01/0001 00:00:00 +00:00", "", timeparse.Empty},
+		{"   ", "", timeparse.Empty},
+		// Impossible dates are refused (only the punctuation was checked
+		// before v0.21.0).
+		{"2024-13-45 99:99:99", "", timeparse.Invalid},
+		{"13/45/2024 10:00:00", "", timeparse.Invalid},
+		{"2024-02-30 10:00:00", "", timeparse.Invalid},
+		{"not a timestamp at all", "", timeparse.Invalid},
 	}
 
 	for _, tt := range tests {
-		got := normalizeDatetime(tt.input)
-		if got != tt.expected {
-			t.Errorf("normalizeDatetime(%q) = %q, want %q", tt.input, got, tt.expected)
+		got, kind := normalizeDatetime(tt.input)
+		if got != tt.expected || kind != tt.kind {
+			t.Errorf("normalizeDatetime(%q) = %q, %v; want %q, %v", tt.input, got, kind, tt.expected, tt.kind)
 		}
+	}
+}
+
+// TestUnparseableTimestampsCounted checks that a timestamp column holding
+// text that is not a time is counted with an example, and that the row's
+// other timestamps still become events.
+func TestUnparseableTimestampsCounted(t *testing.T) {
+	header := "SourceFilename,SourceCreated,SourceModified,SourceAccessed,ExecutableName,Hash,Size,Version,RunCount,LastRun,PreviousRun0,PreviousRun1,PreviousRun2,PreviousRun3,PreviousRun4,PreviousRun5,PreviousRun6,Volume0Name,Volume0Serial,Volume0Created,Volume1Name,Volume1Serial,Volume1Created,Directories,FilesLoaded,ParsingError"
+	row := "C:\\Windows\\Prefetch\\A.EXE-1.pf,2024-13-45 99:99:99,2024-02-03T10:00:00Z,garbage,A.EXE,1,1,10,1,2024-02-03 11:00:00,,,,,,,,,,,,,,,,"
+	path := filepath.Join(t.TempDir(), "PECmd_Output.csv")
+	if err := os.WriteFile(path, []byte(header+"\n"+row+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ReadEvents(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.UnparseableTimestamps != 2 {
+		t.Errorf("UnparseableTimestamps = %d, want 2 (examples: %v)", res.UnparseableTimestamps, res.UnparseableExamples)
+	}
+	if len(res.UnparseableExamples) != 2 || !strings.Contains(res.UnparseableExamples[0], "2024-13-45 99:99:99") {
+		t.Errorf("examples = %v", res.UnparseableExamples)
+	}
+	got := map[string]bool{}
+	for _, e := range res.Events {
+		got[e.Datetime] = true
+	}
+	for _, want := range []string{"2024-02-03 10:00:00", "2024-02-03 11:00:00"} {
+		if !got[want] {
+			t.Errorf("no event at %s; events: %v", want, got)
+		}
+	}
+	if len(res.Events) != 2 {
+		t.Errorf("%d events, want 2", len(res.Events))
 	}
 }
 

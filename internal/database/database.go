@@ -358,7 +358,7 @@ func (db *SQLiteStore) InsertEvents(events []*model.Event, onProgress func(count
 		_, err := stmt.Exec(
 			e.Timezone, e.MACB, e.Source, e.SourceType, e.Type,
 			e.User, e.Host, e.Desc, e.Filename, e.Inode,
-			e.Notes, e.Format, e.Extra, e.Datetime, e.ReportNotes,
+			e.Notes, e.Format, e.Extra, eventDatetimeArg(e.Datetime), e.ReportNotes,
 			e.InReport, e.Tag, e.Color, e.Offset, e.StoreNumber,
 			e.StoreIndex, e.VSSStoreNumber, e.URL, e.RecordNumber,
 			e.EventID, e.EventType, e.SourceName, e.UserSID, e.ComputerName,
@@ -1035,10 +1035,12 @@ func scanEvents(rows *sql.Rows) ([]*model.Event, error) {
 	for rows.Next() {
 		e := &model.Event{}
 		var importID sql.NullInt64
+		// An event with no time has a NULL datetime, which reads as "".
+		var datetime sql.NullString
 		err := rows.Scan(
 			&e.ID, &e.Timezone, &e.MACB, &e.Source, &e.SourceType,
 			&e.Type, &e.User, &e.Host, &e.Desc, &e.Filename,
-			&e.Inode, &e.Notes, &e.Format, &e.Extra, &e.Datetime,
+			&e.Inode, &e.Notes, &e.Format, &e.Extra, &datetime,
 			&e.ReportNotes, &e.InReport, &e.Tag, &e.Color, &e.Offset,
 			&e.StoreNumber, &e.StoreIndex, &e.VSSStoreNumber, &e.URL,
 			&e.RecordNumber, &e.EventID, &e.EventType, &e.SourceName,
@@ -1048,7 +1050,7 @@ func scanEvents(rows *sql.Rows) ([]*model.Event, error) {
 			return nil, fmt.Errorf("scanning event row: %w", err)
 		}
 		e.ImportID = importID.Int64
-		e.Datetime = displayDatetime(e.Datetime)
+		e.Datetime = displayDatetime(datetime.String)
 		events = append(events, e)
 	}
 	return events, rows.Err()

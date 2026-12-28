@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // ReadResult contains the outcome of a dynamic CSV import operation.
@@ -263,63 +263,23 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 	return e
 }
 
-// offsetDatetimeLayouts are the datetime forms that carry a UTC offset. Parsing
-// also accepts fractional seconds after the seconds.
-var offsetDatetimeLayouts = []string{
-	"2006-01-02T15:04:05Z07:00", // psort's dynamic output
-	"2006-01-02 15:04:05Z07:00",
-	"2006-01-02 15:04:05 Z07:00",
-	"2006-01-02T15:04:05Z0700",
-	"2006-01-02 15:04:05Z0700",
-	"2006-01-02 15:04:05 Z0700",
-}
-
-// normalizeDatetime converts various datetime formats to "YYYY-MM-DD HH:MM:SS"
-// in UTC. converted reports whether a non-zero UTC offset was applied, as psort
-// writes with --output_time_zone. A value without an offset is taken as is.
+// normalizeDatetime converts a datetime to "YYYY-MM-DD HH:MM:SS" in UTC.
+// converted reports whether a non-zero UTC offset was applied, as psort
+// writes with --output_time_zone. A value without an offset is taken as UTC.
+//
+// A value that is not a time comes back unchanged. The import gate then
+// stores the event with no time, counts it, and keeps the text, so nothing is
+// cut to length or stored as typed.
 func normalizeDatetime(dt string) (normalized string, converted bool) {
-	for _, layout := range offsetDatetimeLayouts {
-		if t, err := time.Parse(layout, dt); err == nil {
-			_, offset := t.Zone()
-			return t.UTC().Format("2006-01-02 15:04:05"), offset != 0
-		}
+	t, kind := timeparse.Parse(dt)
+	switch kind {
+	case timeparse.Valid:
+		_, offset := t.Zone()
+		return timeparse.Format(t), offset != 0
+	case timeparse.Empty:
+		return "", false
 	}
-	return trimDatetime(dt), false
-}
-
-// trimDatetime reshapes a datetime with no usable UTC offset.
-func trimDatetime(dt string) string {
-	if dt == "" || dt == "-" || dt == "0000-00-00T00:00:00+00:00" {
-		return ""
-	}
-
-	// Already in correct format
-	if len(dt) == 19 && dt[4] == '-' && dt[10] == ' ' {
-		return dt
-	}
-
-	// Replace T separator with space and strip timezone suffix
-	if strings.Contains(dt, "T") {
-		// Handle formats like 2018-10-09T16:00:00+00:00 or 2018-10-09T16:00:00Z
-		dt = strings.Replace(dt, "T", " ", 1)
-		// Strip timezone offset
-		if idx := strings.Index(dt, "+"); idx > 0 && idx > 10 {
-			dt = dt[:idx]
-		} else if idx := strings.Index(dt, "Z"); idx > 0 && idx > 10 {
-			dt = dt[:idx]
-		}
-		// Strip fractional seconds
-		if idx := strings.Index(dt, "."); idx > 0 && idx > 10 {
-			dt = dt[:idx]
-		}
-	}
-
-	// Trim to 19 chars if longer
-	if len(dt) > 19 {
-		dt = dt[:19]
-	}
-
-	return dt
+	return dt, false
 }
 
 // mapTimestampDescToMACB maps a timestamp description to MACB notation.

@@ -172,12 +172,15 @@ func TestReadEvents_ZeroTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Events[0].Datetime != "Not a time" {
-		t.Errorf("datetime = %q, want 'Not a time'", result.Events[0].Datetime)
+	if result.Events[0].Datetime != "" {
+		t.Errorf("datetime = %q, want empty (no time)", result.Events[0].Datetime)
 	}
 }
 
-func TestReadEvents_InvalidTimestampSkipped(t *testing.T) {
+// A line whose time is not a number is kept with the text as written. The
+// import gate stores it with no time and counts it; before v0.21.0 the line
+// was dropped.
+func TestReadEvents_InvalidTimestampKept(t *testing.T) {
 	content := "Time|Source|Host|User|Description\nabc|FILE|HOST1|admin|bad line\n1539100800|FILE|HOST1|admin|good line\n"
 	path := writeTempFile(t, content)
 
@@ -185,11 +188,14 @@ func TestReadEvents_InvalidTimestampSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Count != 1 {
-		t.Errorf("count = %d, want 1", result.Count)
+	if result.Count != 2 || result.Excluded != 0 {
+		t.Fatalf("count = %d, excluded = %d, want 2 and 0", result.Count, result.Excluded)
 	}
-	if result.Excluded != 1 {
-		t.Errorf("excluded = %d, want 1", result.Excluded)
+	if got := result.Events[0].Datetime; got != "abc" {
+		t.Errorf("bad line datetime = %q, want the text as written", got)
+	}
+	if got := result.Events[1].Datetime; got != "2018-10-09 16:00:00" {
+		t.Errorf("good line datetime = %q", got)
 	}
 }
 

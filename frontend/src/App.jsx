@@ -107,13 +107,20 @@ const bulkColorDisplayMap = {
 }
 
 // Column definitions for the forensic timeline grid
+// NO_TIME_LABEL is what the grid and the detail panel show for an event with
+// no time.
+const NO_TIME_LABEL = 'Not a time'
+
 const defaultColDefs = [
   { field: 'bookmark', headerName: '☆', width: 45, pinned: 'left',
     sortable: true, filter: false, resizable: false,
     cellStyle: { textAlign: 'center', cursor: 'pointer', fontSize: '16px', padding: 0 },
   },
   { field: 'id', headerName: 'ID', width: 70, hide: true },
-  { field: 'datetime', headerName: 'Date/Time', width: 170, sort: 'asc' },
+  // An event with no time has an empty datetime (NULL in the database).
+  { field: 'datetime', headerName: 'Date/Time', width: 170, sort: 'asc',
+    cellClassRules: { 'cell-no-time': p => !!p.data && !p.value },
+  },
   { field: 'timezone', headerName: 'TZ', width: 60 },
   { field: 'macb', headerName: 'MACB', width: 70 },
   { field: 'source', headerName: 'Source', width: 80 },
@@ -327,10 +334,14 @@ function App() {
     setPageInputValue(String(currentPage))
   }, [currentPage])
 
-  // Cell renderer that highlights search matches (skips bookmark column)
+  // Cell renderer that highlights search matches (skips bookmark column) and
+  // labels an event with no time
   const HighlightCellRenderer = useCallback((params) => {
     if (params.colDef.field === 'bookmark') {
       return params.data?.bookmark ? '★' : '☆'
+    }
+    if (params.colDef.field === 'datetime' && params.data && !params.value) {
+      return NO_TIME_LABEL
     }
     const search = params.context?.activeSearch
     if (!search || !params.value) return params.value ?? ''

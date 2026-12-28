@@ -281,13 +281,25 @@ Import records are read-only in the application. The label and file name cannot 
   {
     id: 'imports-list',
     title: 'Imports List and Import Failures',
-    content: `Imports list: File > Imports... lists every import record in the open database: its ID, label, file name, status, event count, the time it was imported (UTC), and the error message for a failed import. Failed imports are highlighted. The list is read-only and is read fresh each time it opens. Events imported before v0.16.0 have no import record and are not listed.
+    content: `Imports list: File > Imports... lists every import record in the open database: its ID, label, file name, status, event count, the time it was imported (UTC), the dates of its first and last event, what the timestamp check counted, and the error message for a failed import. Failed imports are highlighted. The list is read-only and is read fresh each time it opens. Events imported before v0.16.0 have no import record and are not listed.
 
 Import failure dialog: When a single-file import fails, the Import Failed dialog shows the file, the error, and what the failure left in the database. In most failures that is "No events from this file were added". If the events were saved but a later step failed (for example updating the import record or the filter panel values), the dialog says so, and the grid reloads so those events appear. When the import has a record, Show Imports opens the Imports list with the failed record highlighted. The status bar also shows the error.
 
 Recursive folder import: A file that fails is listed in the summary's skipped files, as "parse error" when it could not be read, or "insert error" when it was read but the database rejected its events. Its record is marked failed with the error text.
 
-Logging: Every import failure is written to the log at ERROR level with the file name and import ID, when logging is enabled (Help > Logging).`
+Logging: Every import failure is written to the log at ERROR level with the file name and import ID, when logging is enabled (Help > Logging).
+
+Timestamps that are not a time: Every imported event passes one check before it is stored. Its date and time must be a real date and time in a form 4n6time knows; they are stored in UTC, and a UTC offset in the file is applied. Nothing is cut to length, given a made-up midnight, or stored as typed.
+
+- An event with no time (the file had none, or a marker such as "Not a time" or 0000-00-00) is stored with no time. The grid and the detail panel show "Not a time".
+- Text that is not a time (an impossible date such as February 30, a bare number, a US-style date in a file that does not say which order it uses) is counted. When the row is one event (L2T CSV, dynamic CSV, Plaso JSONL, TLN), the event is kept with no time and the original text is added to its extra field as "unparsed_datetime: ...". When the format makes one event per timestamp column (EZ Tools, mac_apt), that value makes no event and the row's other timestamps still do.
+- The count is shown after the import, kept in File > Imports... under Timestamp check, and the log lists up to 10 examples per file.
+- Events before 1970 or more than a day in the future are stored as read and counted, because a file full of them usually means a wrong epoch or unit.
+- Bytes that are not valid text (invalid UTF-8, or a NUL) are replaced or removed, and counted.
+
+Events with no time never match a date range, and they are not in the timeline histogram. To list them, use advanced search with: datetime IS NULL
+
+Databases from before v0.21.0: events already stored keep what the older version wrote, which can include a wrong time (an EZ Tools timestamp written with a UTC offset other than +00:00 had the offset dropped) or text in the date column. Import the source files again into a new database to get the checked values. Imports made before v0.21.0 show a dash under Event dates.`
   },
   {
     id: 'export',
@@ -431,7 +443,7 @@ Depth: The import walks up to 3 levels below the selected folder (the selected f
 
 Summary: When the import finishes, a summary dialog shows the total events imported and a per-tool breakdown grouped by tool family (EZ Tools, UnifiedLog, mac_apt), with a subtotal for each family. Tools without a family appear under Other.
 
-Unparseable timestamps: A timestamp value that cannot be read produces no event, but the rest of its row still imports. The summary shows the count in parentheses after the event count for each tool and each family. A collapsible section between the per-tool breakdown and the skipped files lists each file that had skipped values, with its count. The examples of the skipped values go to the log. If logging was off, the section says to enable Help > Logging and import again.
+Unparseable timestamps: Every format counts timestamp values that are not a time (see Imports List and Import Failures). The summary shows the count in parentheses after the event count for each tool and each family. A collapsible section between the per-tool breakdown and the skipped files lists each file that had such values, with its count. The examples go to the log. If logging was off, the section says to enable Help > Logging and import again.
 
 Skipped files: Expand the skipped files list to see every file that was not imported and the reason: unrecognized format, empty file, parse error, recognized but no timestamp columns (MFTECmd $Boot and $SDS, WxTCmd PackageIDs, and the mac_apt outputs Network_Details, Network_Interfaces, and FileSharing), or duplicate.
 
@@ -469,7 +481,7 @@ Spotlight store files: These are named Spotlight-<store>.csv and import from CSV
 
 FsEvents times are approximate: The FsEvents output records when the fseventsd log file was last modified, not when each file system event happened. The event type says so.
 
-Unparseable timestamps: A timestamp value that cannot be read produces no event, but the rest of its row still imports. After a single-file import, a notice reports how many values were skipped. If logging was on during the import, the notice says to see the log. Otherwise it says to turn on logging and import again. The log lists up to 10 examples per file, each with its row number, column name, and value. CSV rows count the header as row 1, so they match spreadsheet rows. JSONL examples give line numbers. In a folder import, the summary shows the skipped count after each tool and each family, and a collapsible table lists each file that had skipped values.`
+Unparseable timestamps: A timestamp value that cannot be read produces no event, but the rest of its row still imports. After a single-file import, a notice reports how many values were not a time. If logging was on during the import, the notice says to see the log. Otherwise it says to turn on logging and import again. The log lists up to 10 examples per file, each with its row number, column name, and value. CSV rows count the header as row 1, so they match spreadsheet rows. JSONL examples give line numbers. In a folder import, the summary shows the skipped count after each tool and each family, and a collapsible table lists each file that had skipped values.`
   },
   {
     id: 'data-formats',

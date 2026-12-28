@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/database"
 	"github.com/cdtdelta/4n6time/internal/model"
@@ -20,28 +21,32 @@ func logAt(logf Logger, level, msg string) {
 }
 
 // stampingStore hands every event it inserts to the wrapped store with
-// ImportID set to the l2t_imports row of the import that produced it. Parsers
-// insert only through the store passed to Format.Import, so wrapping that
-// store is enough to attribute every event.
+// ImportID set to the l2t_imports row of the import that produced it, after
+// the gate has checked it. Parsers insert only through the store passed to
+// Format.Import, so wrapping that store is enough to attribute and check
+// every event.
 type stampingStore struct {
 	database.Store
 	importID int64
+	gate     *gate
 }
 
 var _ database.Store = (*stampingStore)(nil)
 
-// InsertEvent stamps e and inserts it.
+// InsertEvent checks and stamps e and inserts it.
 func (s *stampingStore) InsertEvent(e *model.Event) error {
 	if e != nil {
+		s.gate.check(e)
 		e.ImportID = s.importID
 	}
 	return s.Store.InsertEvent(e)
 }
 
-// InsertEvents stamps each event and inserts the batch.
+// InsertEvents checks and stamps each event and inserts the batch.
 func (s *stampingStore) InsertEvents(events []*model.Event, onProgress func(int)) (int, error) {
 	for _, e := range events {
 		if e != nil {
+			s.gate.check(e)
 			e.ImportID = s.importID
 		}
 	}
@@ -71,6 +76,9 @@ type TrackedResult struct {
 	// Warning is the parser's message about the imported events
 	// (Progress.Warning), or empty.
 	Warning string
+	// Summary is what the import gate saw: dated, undated, and unparseable
+	// counts and the first and last datetime.
+	Summary model.ImportSummary
 	// ImportErr is the error from the import itself. The row is then marked failed.
 	ImportErr error
 	// RecordErr is the error from creating or finalizing the row. When ID is
@@ -83,7 +91,7 @@ type TrackedResult struct {
 // to that row, and finalizes the row as complete or failed. It never returns
 // an error directly; the outcome is in the result so recursive import can
 // keep going past a single bad file.
-func runTracked(store database.Store, spec trackedSpec, logf Logger, run func(database.Store) (int, error)) TrackedResult {
+func runTracked(store database.Store, spec trackedSpec, p *Progress, logf Logger, run func(database.Store) (int, error)) TrackedResult {
 	var res TrackedResult
 	rec := model.ImportRecord{
 		Filename: spec.Filename,
@@ -101,8 +109,15 @@ func runTracked(store database.Store, spec trackedSpec, logf Logger, run func(da
 	logAt(logf, "INFO", fmt.Sprintf("Import record %d created: file=%s format=%s label=%s",
 		id, rec.Filename, rec.Format, rec.Label))
 
-	count, runErr := run(&stampingStore{Store: store, importID: id})
+	g := newGate(time.Now())
+	count, runErr := run(&stampingStore{Store: store, importID: id, gate: g})
 	res.Count = count
+	res.Summary = g.finish(p)
+	if err := store.SaveImportSummary(id, res.Summary); err != nil {
+		// The events are in; only the summary is missing from the record.
+		logAt(logf, "ERROR", fmt.Sprintf("Import %d: %v", id, err))
+	}
+	logAt(logf, "INFO", fmt.Sprintf("Import %d summary: file=%s %s", id, rec.Filename, summaryLine(res.Summary)))
 	status := model.ImportStatusComplete
 	errText := ""
 	if runErr != nil {
@@ -148,19 +163,19 @@ func ImportFile(path string, format *Format, formatLabel, label string, store da
 		Filename: filepath.Base(path),
 		Label:    label,
 		Format:   formatLabel,
-	}, logf, func(s database.Store) (int, error) {
+	}, p, logf, func(s database.Store) (int, error) {
 		return format.Import(path, s, p)
 	})
+	res.Unparseable = int(res.Summary.Unparseable)
 	if p != nil {
-		res.Unparseable = p.Unparseable
 		res.Warning = p.Warning
 	}
 	if p != nil && p.Warning != "" {
 		logAt(logf, "WARN", filepath.Base(path)+": "+p.Warning)
 	}
-	if p != nil && p.Unparseable > 0 {
-		logAt(logf, "INFO", fmt.Sprintf("%s: %d unparseable timestamp value(s) skipped",
-			filepath.Base(path), p.Unparseable))
+	if res.Unparseable > 0 {
+		logAt(logf, "INFO", fmt.Sprintf("%s: %d unparseable timestamp value(s)",
+			filepath.Base(path), res.Unparseable))
 	}
 	logUnparseableExamples(logf, filepath.Base(path), p)
 	switch {

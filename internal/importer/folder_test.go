@@ -122,6 +122,8 @@ func (m *mockStore) FinalizeImport(id int64, eventCount int, status, errorMessag
 	}
 	return fmt.Errorf("no import %d", id)
 }
+func (m *mockStore) SaveImportSummary(id int64, s model.ImportSummary) error { return nil }
+
 func (m *mockStore) GetImports() ([]model.ImportRecord, error) {
 	return append([]model.ImportRecord(nil), m.imports...), nil
 }
