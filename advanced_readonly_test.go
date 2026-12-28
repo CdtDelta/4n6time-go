@@ -79,7 +79,7 @@ func TestAdvancedSearchCannotChangeEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			exportPath := filepath.Join(t.TempDir(), "out.csv")
 			for _, clause := range roAttacks {
-				if _, err := app.AdvancedSearch(clause, 1, 100); err == nil {
+				if _, err := app.AdvancedSearch(advancedReq(clause, 1, 100)); err == nil {
 					t.Errorf("AdvancedSearch(%q) returned no error", clause)
 				}
 				req := QueryRequest{SearchMode: "advanced", SearchText: clause}
@@ -132,7 +132,7 @@ func TestReadOnlyPathRefusesWrites(t *testing.T) {
 			if n := roEvidenceCount(t, app); n != 3 {
 				t.Errorf("%d evidence rows after the write attempts, want 3", n)
 			}
-			res, err := app.AdvancedSearch("host = 'changed'", 1, 100)
+			res, err := app.AdvancedSearch(advancedReq("host = 'changed'", 1, 100))
 			if err != nil {
 				t.Fatalf("AdvancedSearch: %v", err)
 			}
@@ -148,7 +148,7 @@ func TestReadOnlyPathRefusesWrites(t *testing.T) {
 func TestAdvancedSearchSeesNewRows(t *testing.T) {
 	for name, app := range roApps(t) {
 		t.Run(name, func(t *testing.T) {
-			res, err := app.AdvancedSearch("host = 'HOST-A'", 1, 100)
+			res, err := app.AdvancedSearch(advancedReq("host = 'HOST-A'", 1, 100))
 			if err != nil {
 				t.Fatalf("AdvancedSearch: %v", err)
 			}
@@ -163,7 +163,7 @@ func TestAdvancedSearchSeesNewRows(t *testing.T) {
 			if _, err := app.AddExaminerNote("2024-03-02 12:00:00", "a note"); err != nil {
 				t.Fatalf("AddExaminerNote: %v", err)
 			}
-			res, err = app.AdvancedSearch("host = 'HOST-A' OR sourcetype = 'Examiner Note'", 1, 100)
+			res, err = app.AdvancedSearch(advancedReq("host = 'HOST-A' OR sourcetype = 'Examiner Note'", 1, 100))
 			if err != nil {
 				t.Fatalf("AdvancedSearch after insert: %v", err)
 			}
@@ -199,7 +199,7 @@ func TestAdvancedSearchTimeout(t *testing.T) {
 	for name, app := range roApps(t) {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			_, err := app.AdvancedSearch(slow[name], 1, 100)
+			_, err := app.AdvancedSearch(advancedReq(slow[name], 1, 100))
 			took := time.Since(start)
 			if err == nil {
 				t.Fatalf("slow clause returned no error after %s", took)

@@ -25,10 +25,10 @@ Forensic timeline analysis tool, rewritten from Python to Go. Desktop applicatio
 - **Clear open errors**: a database on read-only storage that needs a one-time upgrade gets a dialog explaining how to open a copy, and any other file that cannot be opened gets a dialog with a plain explanation, the error, and which database is still open. The current database stays open when another fails to open
 - **Recount Events** (Tools > Recount Events): recounts the events and corrects the stored total if it ever looks wrong
 - **PostgreSQL connect timeout and Cancel**: a connection attempt gives up after 10 seconds with a plain message, Cancel stops an attempt in progress, and Reset restores the connection dialog's fields
-- **Large databases**: the event total is cached, the filter panel loads its values without scanning every event, Clear Filters is fast, superseded page loads are cancelled on the server, and bulk color and tag edits update the rows in place
+- **Large databases**: grid pages read through the datetime index instead of sorting the timeline, PostgreSQL imports use COPY, SQLite builds its indexes after a large import, the event total is cached, the filter panel loads its values without scanning every event, Clear Filters is fast, superseded page loads are cancelled on the server, and bulk color and tag edits update the rows in place
 - **Settings** (Tools > Settings): configure tab limit, auto-restore, and default PostgreSQL hostname
 - Server-side pagination with First, Last, Go-to-page, and "Page X of Y" controls
-- Full-text search across all key event fields with keyword highlighting
+- Full-text search across all key event fields with keyword highlighting. Search ignores case and matches the text as typed, the same on SQLite and PostgreSQL
 - Filter panel with AND/OR logic, date range, and multi-field filters
 - Timeline histogram with click-to-filter and drag-to-select range, plus an examiner notes lane below the bars
 - Resizable event detail panel with editable tags, colors, and notes
@@ -146,6 +146,8 @@ datetime BETWEEN '2025-01-01' AND '2025-06-01'
 ```
 
 Click the **?** button to see all available field names and operators. Advanced queries can be saved and loaded from the Saved Queries panel. On PostgreSQL, the reserved words `desc`, `user`, and `offset` are auto-quoted.
+
+Simple mode ignores case and treats `%` and `_` as ordinary characters on both databases. Advanced mode runs the clause as the database does: `LIKE` uses `%` and `_` as wildcards, ignores case for A to Z on SQLite, and is case-sensitive on PostgreSQL, where `ILIKE` ignores case.
 
 Semicolons and SQL comments (`--`, `/*`) are not permitted in an advanced search clause and are rejected with an error before the query runs, as are unclosed quotes and unmatched parentheses. They are allowed inside quoted string values (for example `desc LIKE '%a;b%'`). Export CSV in advanced mode exports exactly the rows shown in the grid.
 

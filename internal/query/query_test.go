@@ -38,8 +38,8 @@ func TestLikePredicate(t *testing.T) {
 	p := Simple("desc", Like, "malware")
 	sql, args := p.WhereClause()
 
-	if sql != "(desc LIKE ?)" {
-		t.Errorf("expected '(desc LIKE ?)', got '%s'", sql)
+	if want := `(desc LIKE ? ESCAPE '\')`; sql != want {
+		t.Errorf("expected '%s', got '%s'", want, sql)
 	}
 	if len(args) != 1 || args[0] != "%malware%" {
 		t.Errorf("expected args ['%%malware%%'], got %v", args)
@@ -50,8 +50,8 @@ func TestNotLikePredicate(t *testing.T) {
 	p := Simple("filename", NotLike, "tmp")
 	sql, args := p.WhereClause()
 
-	if sql != "(filename NOT LIKE ?)" {
-		t.Errorf("expected '(filename NOT LIKE ?)', got '%s'", sql)
+	if want := `(filename NOT LIKE ? ESCAPE '\')`; sql != want {
+		t.Errorf("expected '%s', got '%s'", want, sql)
 	}
 	if len(args) != 1 || args[0] != "%tmp%" {
 		t.Errorf("expected args ['%%tmp%%'], got %v", args)
@@ -498,5 +498,57 @@ func TestValidateRawWhere(t *testing.T) {
 				t.Errorf("ValidateRawWhere(%q) = %q, want error containing %q", tt.where, err.Error(), tt.wantErr)
 			}
 		})
+	}
+}
+
+// Text a user types matches only itself: the LIKE wildcards are escaped.
+func TestLikePatternEscapesWildcards(t *testing.T) {
+	cases := []struct {
+		in, want string
+		fold     bool
+	}{
+		{"malware", "%malware%", false},
+		{"100%", `%100\%%`, false},
+		{"a_b", `%a\_b%`, false},
+		{`C:\Temp`, `%C:\\Temp%`, false},
+		{"MÜLLER", "%müller%", true},
+	}
+	for _, c := range cases {
+		got, fold := LikePattern(c.in)
+		if got != c.want || fold != c.fold {
+			t.Errorf("LikePattern(%q) = %q, %v; want %q, %v", c.in, got, fold, c.want, c.fold)
+		}
+	}
+}
+
+// A pattern with letters outside ASCII goes through the Unicode lower function
+// on SQLite, whose LIKE folds case for ASCII only.
+func TestLikePredicateFoldsNonASCII(t *testing.T) {
+	sql, args := Simple("desc", Like, "Müller").WhereClause()
+	if want := `(fn_lower(desc) LIKE ? ESCAPE '\')`; sql != want {
+		t.Errorf("sql = %s, want %s", sql, want)
+	}
+	if len(args) != 1 || args[0] != "%müller%" {
+		t.Errorf("args = %v", args)
+	}
+}
+
+// A raw query's tab base is the same predicate SQL a simple query uses, ANDed
+// in front of the raw clause, in every statement the query builds.
+func TestRawQueryBase(t *testing.T) {
+	rq := NewRaw(0, "source = 'FILE' OR source = 'REG'")
+	rq.SetBase(Simple("host", Like, "ws"))
+	want := `(host LIKE ? ESCAPE '\') AND (source = 'FILE' OR source = 'REG')`
+	where, args := rq.BuildWhere()
+	if where != want || len(args) != 1 || args[0] != "%ws%" {
+		t.Errorf("BuildWhere = %q %v, want %q", where, args, want)
+	}
+	for name, build := range map[string]func() (string, []interface{}){
+		"Build": rq.Build, "BuildCount": rq.BuildCount, "BuildCombined": rq.BuildCombined, "BuildNotesCount": rq.BuildNotesCount,
+	} {
+		sql, args := build()
+		if !strings.Contains(sql, " WHERE "+want) || len(args) != 1 {
+			t.Errorf("%s = %q %v", name, sql, args)
+		}
 	}
 }

@@ -81,22 +81,7 @@ type parityCase struct {
 // parityKnown lists the results that are wrong today, by case and by check:
 // "@sqlite" and "@postgres" are the checks against want, and "@parity" is
 // SQLite against PostgreSQL. The value is the finding in the code review plan.
-var parityKnown = map[string]string{
-	"export keyword lowercase@postgres":    "Q1: keyword search is case-sensitive on PostgreSQL",
-	"grid keyword lowercase@postgres":      "Q1: keyword search is case-sensitive on PostgreSQL",
-	"grid host contains@postgres":          "Q1: LIKE filters are case-sensitive on PostgreSQL",
-	"grid offset contains@postgres":        "Q2: LIKE on an integer column fails on PostgreSQL",
-	"grid keyword percent@sqlite":          "Q3: % in search text is a wildcard",
-	"grid keyword percent@postgres":        "Q3: % in search text is a wildcard",
-	"grid filename underscore@sqlite":      "Q3: _ in search text is a wildcard",
-	"grid filename underscore@postgres":    "Q3: _ in search text is a wildcard",
-	"date range@sqlite":                    "Q5: dates before 1970 are left out of the date range",
-	"date range@postgres":                  "Q5: dates before 1970 are left out of the date range",
-	"histogram all@sqlite":                 "Q5: dates before 1970 are left out of the histogram",
-	"histogram all@postgres":               "Q5: dates before 1970 are left out of the histogram",
-	"grid keyword non-ascii case@sqlite":   "Q1: SQLite LIKE folds case for ASCII only",
-	"grid keyword non-ascii case@postgres": "Q1: keyword search is case-sensitive on PostgreSQL",
-}
+var parityKnown = map[string]string{}
 
 func parityAllDescs() []string {
 	var out []string

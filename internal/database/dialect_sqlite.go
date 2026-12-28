@@ -16,6 +16,10 @@ func (d *SQLiteDialect) Placeholder(index int) string    { return "?" }
 func (d *SQLiteDialect) IDColumn() string                { return "rowid" }
 func (d *SQLiteDialect) QuoteColumn(name string) string  { return name }
 
+func (d *SQLiteDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
+	return query.SQLiteLike(d.QuoteColumn(field), negate, placeholder, fold)
+}
+
 func (d *SQLiteDialect) DateBetweenSQL(paramIdx1, paramIdx2 int) string {
 	return "(datetime BETWEEN datetime(?) AND datetime(?))"
 }

@@ -1,6 +1,10 @@
 package database
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/cdtdelta/4n6time/internal/query"
+)
 
 // pgQuoteCol wraps a column name in double quotes if it is a PostgreSQL reserved word.
 // Columns like "user", "desc", and "offset" require quoting to avoid conflicts
@@ -32,6 +36,22 @@ func (d *PostgresDialect) DSN(pathOrConnStr string) string { return pathOrConnSt
 func (d *PostgresDialect) Placeholder(index int) string    { return fmt.Sprintf("$%d", index) }
 func (d *PostgresDialect) IDColumn() string                { return "id" }
 func (d *PostgresDialect) QuoteColumn(name string) string  { return pgQuoteCol(name) }
+
+// LikeSQL uses ILIKE, so the match ignores case as SQLite's LIKE does. The
+// pattern is lower-cased text when fold is set, which ILIKE matches as well.
+// A column that is not text (the integer columns and datetime) is cast,
+// because PostgreSQL has no LIKE for those types.
+func (d *PostgresDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
+	col := d.QuoteColumn(field)
+	if !query.IsTextField(field) {
+		col = "CAST(" + col + " AS TEXT)"
+	}
+	op := "ILIKE"
+	if negate {
+		op = "NOT ILIKE"
+	}
+	return col + " " + op + " " + placeholder + ` ESCAPE '\'`
+}
 
 func (d *PostgresDialect) DateBetweenSQL(paramIdx1, paramIdx2 int) string {
 	return fmt.Sprintf("(datetime BETWEEN %s AND %s)",

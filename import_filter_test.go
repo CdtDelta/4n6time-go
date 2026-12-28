@@ -269,19 +269,32 @@ func TestImportFilterSimpleExportRows(t *testing.T) {
 	}
 }
 
-func TestAdvancedBaseClauseImportID(t *testing.T) {
-	got, err := advancedClauseWithBase("source = 'FILE'", "import_id", "=", "3")
+// advancedReq is the request the frontend sends for an advanced search with
+// no tab base.
+func advancedReq(clause string, page, pageSize int) QueryRequest {
+	return QueryRequest{SearchText: clause, SearchMode: "advanced", Page: page, PageSize: pageSize}
+}
+
+func TestTabBasePredicateImportID(t *testing.T) {
+	p, err := tabBasePredicate("import_id", "=", "3")
 	if err != nil {
-		t.Fatalf("advancedClauseWithBase: %v", err)
+		t.Fatalf("tabBasePredicate: %v", err)
 	}
-	if want := "import_id = 3 AND (source = 'FILE')"; got != want {
-		t.Errorf("clause = %q, want %q", got, want)
+	where, args := p.WhereClause()
+	if want := "(import_id = ?)"; where != want || len(args) != 1 || args[0] != int64(3) {
+		t.Errorf("where = %q args = %v, want %q [3]", where, args, want)
 	}
-	if _, err := advancedClauseWithBase("x", "import_id", "=", "three"); err == nil {
-		t.Error("non-numeric import base accepted in advanced clause")
+	if _, err := tabBasePredicate("import_id", "=", "three"); err == nil {
+		t.Error("non-numeric import base accepted")
 	}
-	if _, err := advancedClauseWithBase("x", "import_id", "LIKE", "3"); err == nil {
-		t.Error("LIKE accepted for import base in advanced clause")
+	if _, err := tabBasePredicate("import_id", "LIKE", "3"); err == nil {
+		t.Error("LIKE accepted for import base")
+	}
+	if _, err := tabBasePredicate("host", "BETWEEN", "x"); err == nil {
+		t.Error("unknown base operator accepted")
+	}
+	if _, err := tabBasePredicate("nope", "=", "x"); err == nil {
+		t.Error("unknown base field accepted")
 	}
 }
 

@@ -33,6 +33,12 @@ type QueryDialect interface {
 	// BIGINT. On a PostgreSQL database whose offset is still INT, the UNION
 	// resolves INT and BIGINT to BIGINT, so older databases keep working.
 	OffsetSQLType() string
+
+	// LikeSQL returns "<column> LIKE <placeholder>" for a contains match
+	// that ignores case, or NOT LIKE when negate is set. The argument is a
+	// pattern from LikePattern. fold is LikePattern's second result: the
+	// pattern has letters outside ASCII.
+	LikeSQL(field string, negate bool, placeholder string, fold bool) string
 }
 
 // sqliteQueryDialect is the default dialect, producing SQLite-compatible SQL.
@@ -51,6 +57,25 @@ func (d sqliteQueryDialect) NoteDatetimeSQL(column string) string {
 }
 
 func (d sqliteQueryDialect) OffsetSQLType() string { return "INTEGER" }
+
+func (d sqliteQueryDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
+	return SQLiteLike(d.QuoteColumn(field), negate, placeholder, fold)
+}
+
+// SQLiteLike is the SQLite LIKE expression, shared with the database
+// package's dialect. SQLite's LIKE already ignores case for ASCII and
+// compares numbers as text. For a pattern with letters outside ASCII the
+// column goes through UnicodeLowerFunc.
+func SQLiteLike(column string, negate bool, placeholder string, fold bool) string {
+	op := "LIKE"
+	if negate {
+		op = "NOT LIKE"
+	}
+	if fold {
+		column = UnicodeLowerFunc + "(" + column + ")"
+	}
+	return column + " " + op + " " + placeholder + " ESCAPE '" + LikeEscape + "'"
+}
 
 // SQLiteNoteDatetime rewrites the ISO "T" separator and "Z" suffix that a
 // pasted grid timestamp carries. database.SQLiteDialect shares it.

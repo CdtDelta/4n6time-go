@@ -56,9 +56,6 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 
 	db := &SQLiteStore{path: path, conn: conn, dialect: d}
 
-	// Retry up to 5 seconds on SQLITE_BUSY instead of failing immediately.
-	db.conn.Exec("PRAGMA busy_timeout = 5000")
-
 	// Migrate older schemas (bookmark, examiner_notes, tab sessions, import
 	// provenance, error_message). On read-only storage a needed migration
 	// cannot write; that case wraps ErrReadOnlyUpgrade so the app can explain it.
@@ -168,9 +165,6 @@ func CreateSQLite(path string, indexFields []string) (*SQLiteStore, error) {
 
 	db := &SQLiteStore{path: path, conn: conn, dialect: d}
 
-	// Retry up to 5 seconds on SQLITE_BUSY instead of failing immediately.
-	db.conn.Exec("PRAGMA busy_timeout = 5000")
-
 	if err := db.createSchema(indexFields); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("creating schema: %w", err)
@@ -208,7 +202,7 @@ func (db *SQLiteStore) readOnlyConn() (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := sql.Open(db.dialect.DriverName(), uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	conn, err := sql.Open(db.dialect.DriverName(), uri+"?mode=ro&_pragma=query_only(1)&"+sqliteBusyTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("opening read-only connection: %w", err)
 	}
@@ -347,6 +341,13 @@ func (db *SQLiteStore) InsertEvents(events []*model.Event, onProgress func(count
 	}
 	defer tx.Rollback()
 
+	// A large batch into a new or small database builds the indexes after
+	// the rows instead of updating them for every row.
+	indexes, err := sqliteSetIndexesAside(tx, db.dialect, len(events))
+	if err != nil {
+		return 0, err
+	}
+
 	stmt, err := tx.Prepare(db.dialect.InsertEventSQL())
 	if err != nil {
 		return 0, fmt.Errorf("preparing insert statement: %w", err)
@@ -371,6 +372,10 @@ func (db *SQLiteStore) InsertEvents(events []*model.Event, onProgress func(count
 		if onProgress != nil && inserted%10000 == 0 {
 			onProgress(inserted)
 		}
+	}
+
+	if err := sqliteRestoreIndexes(tx, indexes); err != nil {
+		return inserted, err
 	}
 
 	// Same transaction as the rows: a failed import never changes the count.
@@ -437,7 +442,7 @@ func (db *SQLiteStore) CountEvents(whereClause string, args []interface{}) (int6
 // excluding the sentinel value '0000-00-00 00:00:00'.
 func (db *SQLiteStore) GetMinMaxDate() (minDate, maxDate string, err error) {
 	err = db.conn.QueryRow(
-		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE datetime > '1970-01-01' AND datetime < '2100-01-01'",
+		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE "+PlausibleDateGuard,
 	).Scan(&minDate, &maxDate)
 	return
 }
@@ -508,38 +513,13 @@ func (db *SQLiteStore) GetDistinctValues(fieldName string) (map[string]int64, er
 // GetDistinctValuesFiltered returns distinct values and counts for a column, scoped to a WHERE clause.
 // Does not include examiner_notes data (scoped queries target log2timeline rows only).
 func (db *SQLiteStore) GetDistinctValuesFiltered(fieldName, whereClause string, whereArgs []interface{}) (map[string]int64, error) {
-	if !isValidField(fieldName) {
-		return nil, fmt.Errorf("invalid field name: %s", fieldName)
-	}
-
-	q := fmt.Sprintf(
-		"SELECT %s, COUNT(%s) FROM log2timeline WHERE %s GROUP BY %s",
-		fieldName, fieldName, whereClause, fieldName)
-
-	rows, err := db.conn.Query(q, whereArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	result := make(map[string]int64)
-	for rows.Next() {
-		var value string
-		var count int64
-		if err := rows.Scan(&value, &count); err != nil {
-			return nil, err
-		}
-		if value != "" {
-			result[value] = count
-		}
-	}
-	return result, rows.Err()
+	return distinctValuesScoped(db.conn, db.dialect, fieldName, whereClause, whereArgs)
 }
 
 // GetMinMaxDateFiltered returns min/max datetime values scoped to a WHERE clause.
 func (db *SQLiteStore) GetMinMaxDateFiltered(whereClause string, whereArgs []interface{}) (minDate, maxDate string, err error) {
 	q := fmt.Sprintf(
-		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE datetime > '1970-01-01' AND datetime < '2100-01-01' AND (%s)",
+		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE "+PlausibleDateGuard+" AND (%s)",
 		whereClause)
 	err = db.conn.QueryRow(q, whereArgs...).Scan(&minDate, &maxDate)
 	return
@@ -862,53 +842,14 @@ func (db *SQLiteStore) BulkUpdateColor(ids []int64, color string) ([]BulkEditRow
 }
 
 // BulkAddTag appends a tag to multiple log2timeline events, avoiding
-// duplicates. It stays one read and one UPDATE per row in a single
-// transaction: appendTagDedup trims each existing tag and compares with
-// Unicode case folding, which SQL cannot match on both backends. It returns
-// each row's ID, new tag, and color.
+// duplicates, and returns each row's ID, new tag, and color. See bulkAddTag.
 func (db *SQLiteStore) BulkAddTag(ids []int64, tag string) ([]BulkEditRow, error) {
-	if len(ids) == 0 || tag == "" {
-		return nil, nil
-	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return nil, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	out := make([]BulkEditRow, 0, len(ids))
-	for _, id := range ids {
-		var existing string
-		var color sql.NullString
-		if err := tx.QueryRow("SELECT tag, color FROM log2timeline WHERE rowid = ?", id).Scan(&existing, &color); err != nil {
-			return nil, fmt.Errorf("reading tag for event %d: %w", id, err)
-		}
-		newTag := appendTagDedup(existing, tag)
-		q := "UPDATE log2timeline SET tag = ? WHERE rowid = ?"
-		noteBulkUpdate(q)
-		if _, err := tx.Exec(q, newTag, id); err != nil {
-			return nil, fmt.Errorf("updating tag for event %d: %w", id, err)
-		}
-		out = append(out, BulkEditRow{ID: id, Tag: newTag, Color: color.String})
-	}
-	return out, tx.Commit()
+	return bulkAddTag(db.conn, db.dialect, ids, tag)
 }
 
 // BulkSetBookmark sets the bookmark value on multiple log2timeline events.
 func (db *SQLiteStore) BulkSetBookmark(ids []int64, bookmark int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		if _, err := tx.Exec("UPDATE log2timeline SET bookmark = ? WHERE rowid = ?", bookmark, id); err != nil {
-			return fmt.Errorf("updating bookmark for event %d: %w", id, err)
-		}
-	}
-	return tx.Commit()
+	return bulkSetBookmark(db.conn, db.dialect, "log2timeline", "rowid", ids, bookmark)
 }
 
 // BulkUpdateExaminerNoteColor sets the color on multiple examiner notes, as
@@ -932,20 +873,10 @@ func (db *SQLiteStore) BulkUpdateExaminerNoteColor(ids []int64, color string) ([
 
 // BulkSetExaminerNoteBookmark sets the bookmark value on multiple examiner notes.
 func (db *SQLiteStore) BulkSetExaminerNoteBookmark(ids []int64, bookmark int64) error {
-	if len(ids) == 0 {
-		return nil
+	if err := bulkSetBookmark(db.conn, db.dialect, "examiner_notes", "id", ids, bookmark); err != nil {
+		return fmt.Errorf("examiner notes: %w", err)
 	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		if _, err := tx.Exec("UPDATE examiner_notes SET bookmark = ? WHERE id = ?", bookmark, id); err != nil {
-			return fmt.Errorf("updating examiner note bookmark for %d: %w", id, err)
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 // appendTagDedup appends newTag to existing comma-separated tags, avoiding duplicates.

@@ -3,6 +3,7 @@ package query
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 )
@@ -144,6 +145,13 @@ func (p *Predicate) WhereClause() (string, []interface{}) {
 	return sql, args
 }
 
+// WhereClauseFor returns the SQL WHERE fragment and its parameter values for
+// dialect d, with placeholders numbered from 1.
+func (p *Predicate) WhereClauseFor(d QueryDialect) (string, []interface{}) {
+	sql, args, _ := p.whereClauseWithDialect(d, 1)
+	return sql, args
+}
+
 // whereClauseWithDialect generates the WHERE fragment using the specified dialect.
 // startIdx is the 1-based parameter index for numbered placeholder styles.
 // Returns the SQL fragment, parameter values, and the next available parameter index.
@@ -164,8 +172,9 @@ func (p *Predicate) whereClauseWithDialect(d QueryDialect, startIdx int) (string
 				[]interface{}{p.arg}, startIdx + 1
 		}
 		if p.op == Like || p.op == NotLike {
-			return fmt.Sprintf("(%s %s %s)", quotedField, p.op, placeholder),
-				[]interface{}{"%" + p.value + "%"}, startIdx + 1
+			pattern, fold := LikePattern(p.value)
+			return "(" + d.LikeSQL(p.field, p.op == NotLike, placeholder, fold) + ")",
+				[]interface{}{pattern}, startIdx + 1
 		}
 		return fmt.Sprintf("(%s %s %s)", quotedField, p.op, placeholder),
 			[]interface{}{p.value}, startIdx + 1
@@ -200,6 +209,41 @@ func (p *Predicate) whereClauseWithDialect(d QueryDialect, startIdx int) (string
 	default:
 		return "", nil, startIdx
 	}
+}
+
+// LikeEscape is the escape character every generated LIKE uses.
+const LikeEscape = `\`
+
+// UnicodeLowerFunc is the SQL function the SQLite dialect calls to lower-case
+// text beyond ASCII. The database package registers it with the driver.
+const UnicodeLowerFunc = "fn_lower"
+
+// LikePattern turns text a user typed into a "contains" LIKE pattern. The
+// wildcards % and _ and the escape character are escaped, so the text matches
+// only itself: "100%" does not match "1000 done".
+//
+// fold reports that the text has letters outside ASCII. SQLite's LIKE ignores
+// case for ASCII only, so the dialect then lower-cases the column with
+// UnicodeLowerFunc, and the pattern comes back lower-cased to match.
+func LikePattern(text string) (pattern string, fold bool) {
+	for _, r := range text {
+		if r > unicode.MaxASCII {
+			fold = true
+			break
+		}
+	}
+	if fold {
+		text = strings.ToLower(text)
+	}
+	r := strings.NewReplacer(LikeEscape, LikeEscape+LikeEscape, "%", LikeEscape+"%", "_", LikeEscape+"_")
+	return "%" + r.Replace(text) + "%", fold
+}
+
+// IsTextField reports whether a log2timeline column holds text. The others
+// (the integer columns and datetime) need a cast before PostgreSQL will
+// compare them with LIKE.
+func IsTextField(field string) bool {
+	return !integerFields[field] && field != "datetime"
 }
 
 // Fields returns the list of field names referenced by this predicate tree.
@@ -320,12 +364,59 @@ func (q *Query) whereSQL() (string, []interface{}) {
 	return " WHERE " + sql, args
 }
 
+// orderSQL renders ORDER BY, or nothing when the query is unordered.
+//
+// Rows with no value in the order column (events with no time) come last on
+// both databases; left alone, SQLite puts NULL first and PostgreSQL last. The
+// row id breaks ties, so rows that share a timestamp keep one order from page
+// to page instead of whatever order the database happens to return. desc is
+// the exact reverse, for reading a page from the far end of an index.
+func (q *Query) orderSQL(desc bool) string {
+	if q.orderBy == "" {
+		return ""
+	}
+	col, id := q.dialect.QuoteColumn(q.orderBy), q.dialect.IDColumn()
+	if desc {
+		return " ORDER BY " + col + " DESC NULLS FIRST, " + id + " DESC"
+	}
+	return " ORDER BY " + col + " ASC NULLS LAST, " + id + " ASC"
+}
+
+// Ordered reports whether the query has an ORDER BY.
+func (q *Query) Ordered() bool { return q.orderBy != "" }
+
+// BuildPageWindow generates the grid's page query: a slice of the evidence,
+// limit rows from offset in the query's order, together with every examiner
+// note that matches, all sorted in that order.
+//
+// A page over CombinedSource makes the database sort all the evidence, since
+// no index covers a UNION. Here the evidence slice comes straight off the
+// order column's index and only the slice and the notes, a few rows, are
+// sorted. The caller works out which slice it needs and where the notes fall
+// (see the grid pager in the app). With desc the slice is counted from the
+// far end, so a page near the end of a large timeline does not walk the whole
+// index; the result is still sorted ascending.
+func (q *Query) BuildPageWindow(limit, offset int, desc bool) (string, []interface{}) {
+	where, args := q.whereSQL()
+	return q.pageWindowSQL(where, args, limit, offset, desc)
+}
+
+func (q *Query) pageWindowSQL(where string, args []interface{}, limit, offset int, desc bool) (string, []interface{}) {
+	list := selectList(q.dialect)
+	evidence := fmt.Sprintf("SELECT %s FROM log2timeline%s%s LIMIT %d OFFSET %d", list, where, q.orderSQL(desc), limit, offset)
+	sql := "SELECT " + list + " FROM (SELECT * FROM (" + evidence + ") AS evidence_page UNION ALL SELECT * FROM " +
+		NotesSource(q.dialect) + where + ") AS log2timeline" + q.orderSQL(false)
+	// The WHERE appears twice. Numbered placeholders ($1) are shared by both
+	// copies; positional ones (?) need the arguments once per copy.
+	if len(args) > 0 && q.dialect.Placeholder(1) == q.dialect.Placeholder(2) {
+		args = append(append([]interface{}{}, args...), args...)
+	}
+	return sql, args
+}
+
 // tailSQL renders ORDER BY and LIMIT/OFFSET.
 func (q *Query) tailSQL() string {
-	var sql string
-	if q.orderBy != "" {
-		sql += " ORDER BY " + q.dialect.QuoteColumn(q.orderBy)
-	}
+	sql := q.orderSQL(false)
 	if q.pageSize > 0 {
 		offset := q.pageSize * (q.page - 1)
 		sql += fmt.Sprintf(" LIMIT %d OFFSET %d", q.pageSize, offset)
@@ -635,31 +726,63 @@ func skipQuoted(runes []rune, start int, quote rune) (end int, ok bool) {
 // Build generates the SQL using the raw WHERE clause plus ordering and pagination.
 // It reads log2timeline only. Raw queries take no parameterized arguments.
 func (rq *RawQuery) Build() (string, []interface{}) {
-	return "SELECT " + selectList(rq.dialect) + " FROM log2timeline" + rq.rawWhereSQL() + rq.tailSQL(), nil
+	where, args := rq.rawWhereSQL()
+	return "SELECT " + selectList(rq.dialect) + " FROM log2timeline" + where + rq.tailSQL(), args
 }
 
 // BuildCount generates a COUNT over log2timeline using the raw WHERE clause.
 func (rq *RawQuery) BuildCount() (string, []interface{}) {
-	return "SELECT COUNT(" + rq.dialect.IDColumn() + ") FROM log2timeline" + rq.rawWhereSQL(), nil
+	where, args := rq.rawWhereSQL()
+	return "SELECT COUNT(" + rq.dialect.IDColumn() + ") FROM log2timeline" + where, args
 }
 
 // BuildCombined generates the SELECT over evidence and projected examiner
 // notes with the raw WHERE applied once, outside the UNION.
 func (rq *RawQuery) BuildCombined() (string, []interface{}) {
-	return "SELECT " + selectList(rq.dialect) + " FROM " + CombinedSource(rq.dialect) + rq.rawWhereSQL() + rq.tailSQL(), nil
+	where, args := rq.rawWhereSQL()
+	return "SELECT " + selectList(rq.dialect) + " FROM " + CombinedSource(rq.dialect) + where + rq.tailSQL(), args
 }
 
 // BuildNotesCount generates a COUNT over the projected examiner notes using
 // the raw WHERE clause. Add it to BuildCount for the combined total.
 func (rq *RawQuery) BuildNotesCount() (string, []interface{}) {
-	return "SELECT COUNT(*) FROM " + NotesSource(rq.dialect) + rq.rawWhereSQL(), nil
+	where, args := rq.rawWhereSQL()
+	return "SELECT COUNT(*) FROM " + NotesSource(rq.dialect) + where, args
 }
 
-func (rq *RawQuery) rawWhereSQL() string {
-	if rq.rawWhere == "" {
-		return ""
+// BuildPageWindow is Query.BuildPageWindow for the raw clause.
+func (rq *RawQuery) BuildPageWindow(limit, offset int, desc bool) (string, []interface{}) {
+	where, args := rq.rawWhereSQL()
+	return rq.pageWindowSQL(where, args, limit, offset, desc)
+}
+
+// BuildWhere returns the WHERE predicate (without the WHERE keyword) and its
+// arguments: the tab base, when one is set with SetBase, ANDed with the raw
+// clause in parentheses.
+func (rq *RawQuery) BuildWhere() (string, []interface{}) {
+	where, args := rq.rawWhereSQL()
+	return strings.TrimPrefix(where, " WHERE "), args
+}
+
+// rawWhereSQL renders " WHERE ..." for the raw clause. The tab base is the
+// same predicate a simple-mode query uses, so a tab shows the same base rows
+// in both search modes. The raw clause has no placeholders, so the base's
+// arguments are numbered from 1.
+func (rq *RawQuery) rawWhereSQL() (string, []interface{}) {
+	var baseSQL string
+	var args []interface{}
+	if rq.base != nil {
+		baseSQL, args, _ = rq.base.whereClauseWithDialect(rq.dialect, 1)
 	}
-	return " WHERE " + rq.rawWhere
+	switch {
+	case baseSQL == "" && rq.rawWhere == "":
+		return "", nil
+	case baseSQL == "":
+		return " WHERE " + rq.rawWhere, nil
+	case rq.rawWhere == "":
+		return " WHERE " + baseSQL, args
+	}
+	return " WHERE " + baseSQL + " AND (" + rq.rawWhere + ")", args
 }
 
 // isValidField checks a field name against the known columns.

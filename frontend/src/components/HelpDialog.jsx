@@ -54,7 +54,9 @@ Click Apply to run the filters. Click Clear to remove all filters and show all e
     title: 'Searching',
     content: `The search bar in the toolbar performs a text search across multiple event fields simultaneously.
 
-Type your search term and press Enter or click the Search button. The search looks for partial matches in these fields: description, filename, source, source type, type, user, host, extra, tag, URL, source name, computer name, format, and notes. On SQLite the match ignores case. On PostgreSQL it is case-sensitive.
+Type your search term and press Enter or click the Search button. The search looks for partial matches in these fields: description, filename, source, source type, type, user, host, extra, tag, URL, source name, computer name, format, and notes. The match ignores case on both SQLite and PostgreSQL, so powershell finds PowerShell. The text is matched as typed: % and _ are ordinary characters, so 100% finds only text that contains "100%". The "contains" and "does not contain" filters in the filter panel work the same way, and they also work on number columns such as offset.
+
+Letters outside the English alphabet: case is ignored for these too (müller finds MÜLLER). On PostgreSQL this depends on the database's locale; a database created with the C locale ignores case for A to Z only.
 
 Matching text is highlighted in the grid and detail panel. Highlight colors adapt to the active theme for optimal readability.
 
@@ -83,6 +85,8 @@ Dates in a clause: Datetimes are compared exactly as typed, in UTC. A date with 
 
 Examiner notes: Every condition in the clause applies to examiner notes as well, exactly as it does to timeline events. Each note acts as a row with source EXAMINER, source type Examiner Note, its description as desc, its own datetime, tag, color, and bookmark, and every other field empty. A condition on an empty field is not true for a note, so host = 'WS1' leaves notes out, while host = 'WS1' OR color = 'RED' includes red notes. Use source = 'EXAMINER' or sourcetype = 'Examiner Note' to select only notes. Comparisons with = are case-sensitive, so source = 'examiner' matches no note.
 
+LIKE in a clause is the database's own: % matches any run of characters and _ matches one. On SQLite it ignores case for A to Z. On PostgreSQL it is case-sensitive; write ILIKE there to ignore case. Simple mode hides this difference, advanced mode runs what you type.
+
 Field reference: Click the ? button next to the search bar to see all 30 available field names and supported operators (=, !=, LIKE, NOT LIKE, >, <, >=, <=, AND, OR, BETWEEN, IN).
 
 PostgreSQL note: When connected to a PostgreSQL database, the columns desc, user, and offset are SQL reserved words. These are automatically double-quoted before execution, so you can use them as-is in your queries.
@@ -95,7 +99,7 @@ Time limit: An advanced search that has not answered after 5 minutes is stopped 
 
 Saving advanced queries: Click the Save button (floppy disk icon) to save the current SQL query with a name. Saved advanced queries appear in the Saved Queries panel with a "SQL:" prefix. Loading a saved advanced query automatically switches to SQL mode.
 
-What applies in advanced mode: The WHERE clause is the whole query. Only the clause and the current tab's base query (for tabs opened with right-click) are applied, to the grid, the histogram, and Export CSV alike. The filter panel, the date range, the bookmark-only toggle, and histogram click and drag-to-select do not apply in advanced mode, so they are disabled while it is active. Their settings are kept and apply again when you switch back to simple mode. To filter on these in advanced mode, add the condition to your clause, for example:
+What applies in advanced mode: The WHERE clause is the whole query. Only the clause and the current tab's base query (for tabs opened with right-click) are applied, to the grid, the histogram, and Export CSV alike. The tab's base query matches the same rows in advanced mode as in simple mode. The filter panel, the date range, the bookmark-only toggle, and histogram click and drag-to-select do not apply in advanced mode, so they are disabled while it is active. Their settings are kept and apply again when you switch back to simple mode. To filter on these in advanced mode, add the condition to your clause, for example:
 
 desc LIKE '%malware%' AND bookmark = 1
 host = 'WS1' AND datetime BETWEEN '2025-01-01' AND '2025-01-31 23:59:59'`
@@ -121,6 +125,8 @@ The histogram automatically adjusts its time buckets based on the date range of 
 Clicking a bar in the histogram sets the date range filter to that time period and opens the filter panel. This lets you quickly drill into activity spikes. The histogram also respects active filters and search terms, so you can see the time distribution of your filtered results.
 
 In advanced search (SQL) mode, the histogram shows the distribution for the WHERE clause (and the tab's base query) only, matching the grid. Click and drag-to-select are disabled there because the date range filter does not apply; add a datetime condition to the clause instead.
+
+Dates the chart leaves out: events with no time, placeholder dates that tools write for an unset time (1601-01-01 00:00:00 and earlier, and exactly 1970-01-01 00:00:00), and dates from 2100 on. One such value would stretch the chart across centuries. Real dates before 1970 are charted. The same rule sets the date range the filter panel offers. The events themselves are still in the grid.
 
 Hovering over a bar shows the time period, the event count, and the number of examiner notes in that period.
 
@@ -218,7 +224,8 @@ Color coding and bookmarks: You can assign a color to an examiner note using the
 Filtering: Examiner notes filter exactly like timeline events, in simple and advanced mode, in the grid, the count, the export, and the histogram. Each note acts as a row with source EXAMINER, source type Examiner Note, its description as desc, its own datetime, tag, color, and bookmark, and every other field empty.
 - To show only notes, filter on source = EXAMINER or source type = Examiner Note. To hide them, use source != EXAMINER.
 - A condition on a field notes do not have (host, user, filename, import, and so on) is never true for a note, so under AND it hides notes. Under OR, a note still appears when another condition matches it: host = WS1 OR color = RED shows red notes.
-- Source conditions treat EXAMINER like any other value. source = FILE hides notes, source LIKE EXAM shows them, and source = examiner (lowercase) does not match them, because = is case-sensitive.
+- Source conditions treat EXAMINER like any other value. source = FILE hides notes, source contains exam shows them, and source = examiner (lowercase) does not match them, because = is case-sensitive.
+- The value lists in a pivot tab's filter panel count the tab's notes as well as its events.
 - Keyword search, the date range, bookmark-only, and a pivot tab's base query apply to notes as they do to events.
 
 Dates: Note times are UTC and display as UTC in the grid and export, in the form 2025-01-10T10:00:00Z.`
@@ -291,7 +298,7 @@ Logging: Every import failure is written to the log at ERROR level with the file
 
 Timestamps that are not a time: Every imported event passes one check before it is stored. Its date and time must be a real date and time in a form 4n6time knows; they are stored in UTC, and a UTC offset in the file is applied. Nothing is cut to length, given a made-up midnight, or stored as typed.
 
-- An event with no time (the file had none, or a marker such as "Not a time" or 0000-00-00) is stored with no time. The grid and the detail panel show "Not a time".
+- An event with no time (the file had none, or a marker such as "Not a time" or 0000-00-00) is stored with no time. The grid and the detail panel show "Not a time". These events come after all dated events in the grid, on both SQLite and PostgreSQL.
 - Text that is not a time (an impossible date such as February 30, a bare number, a US-style date in a file that does not say which order it uses) is counted. When the row is one event (L2T CSV, dynamic CSV, Plaso JSONL, TLN), the event is kept with no time and the original text is added to its extra field as "unparsed_datetime: ...". When the format makes one event per timestamp column (EZ Tools, mac_apt), that value makes no event and the row's other timestamps still do.
 - The count is shown after the import, kept in File > Imports... under Timestamp check, and the log lists up to 10 examples per file.
 - Events before 1970 or more than a day in the future are stored as read and counted, because a file full of them usually means a wrong epoch or unit.

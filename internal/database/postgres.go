@@ -372,53 +372,14 @@ func (db *PostgresStore) BulkUpdateColor(ids []int64, color string) ([]BulkEditR
 }
 
 // BulkAddTag appends a tag to multiple log2timeline events, avoiding
-// duplicates, one read and one UPDATE per row in a single transaction (see
-// SQLiteStore.BulkAddTag). It returns each row's ID, new tag, and color.
+// duplicates, and returns each row's ID, new tag, and color. See bulkAddTag.
 func (db *PostgresStore) BulkAddTag(ids []int64, tag string) ([]BulkEditRow, error) {
-	if len(ids) == 0 || tag == "" {
-		return nil, nil
-	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return nil, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	out := make([]BulkEditRow, 0, len(ids))
-	for _, id := range ids {
-		var existing sql.NullString
-		if err := tx.QueryRow("SELECT tag FROM log2timeline WHERE id = $1", id).Scan(&existing); err != nil {
-			return nil, fmt.Errorf("reading tag for event %d: %w", id, err)
-		}
-		newTag := appendTagDedup(existing.String, tag)
-		q := "UPDATE log2timeline SET tag = $1 WHERE id = $2 RETURNING id, tag, color"
-		noteBulkUpdate(q)
-		var r BulkEditRow
-		var gotTag, color sql.NullString
-		if err := tx.QueryRow(q, newTag, id).Scan(&r.ID, &gotTag, &color); err != nil {
-			return nil, fmt.Errorf("updating tag for event %d: %w", id, err)
-		}
-		r.Tag, r.Color = gotTag.String, color.String
-		out = append(out, r)
-	}
-	return out, tx.Commit()
+	return bulkAddTag(db.conn, db.dialect, ids, tag)
 }
 
 // BulkSetBookmark sets the bookmark value on multiple log2timeline events.
 func (db *PostgresStore) BulkSetBookmark(ids []int64, bookmark int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		if _, err := tx.Exec("UPDATE log2timeline SET bookmark = $1 WHERE id = $2", bookmark, id); err != nil {
-			return fmt.Errorf("updating bookmark for event %d: %w", id, err)
-		}
-	}
-	return tx.Commit()
+	return bulkSetBookmark(db.conn, db.dialect, "log2timeline", "id", ids, bookmark)
 }
 
 // BulkUpdateExaminerNoteColor sets the color on multiple examiner notes in
@@ -433,20 +394,10 @@ func (db *PostgresStore) BulkUpdateExaminerNoteColor(ids []int64, color string) 
 
 // BulkSetExaminerNoteBookmark sets the bookmark value on multiple examiner notes.
 func (db *PostgresStore) BulkSetExaminerNoteBookmark(ids []int64, bookmark int64) error {
-	if len(ids) == 0 {
-		return nil
+	if err := bulkSetBookmark(db.conn, db.dialect, "examiner_notes", "id", ids, bookmark); err != nil {
+		return fmt.Errorf("examiner notes: %w", err)
 	}
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		if _, err := tx.Exec("UPDATE examiner_notes SET bookmark = $1 WHERE id = $2", bookmark, id); err != nil {
-			return fmt.Errorf("updating examiner note bookmark for %d: %w", id, err)
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 // ToggleBookmark toggles the bookmark flag on an event and returns the new value.
@@ -569,7 +520,29 @@ func (db *PostgresStore) InsertEvent(e *model.Event) error {
 // the inserted count to the cached event count (l2t_stats) in that same
 // transaction. The onProgress callback is called every 10,000 events with the current count.
 // Pass nil for onProgress if you don't need progress updates.
+//
+// A batch goes in with COPY (see copyEvents). If COPY fails before its
+// commit, nothing was written, and the batch is inserted one row at a time
+// instead, which either succeeds or names the event and the column that failed.
 func (db *PostgresStore) InsertEvents(events []*model.Event, onProgress func(count int)) (int, error) {
+	if len(events) >= pgCopyMinRows {
+		n, err := db.copyEvents(events, onProgress)
+		if err == nil {
+			return n, nil
+		}
+		var commitErr *copyCommitError
+		if errors.As(err, &commitErr) {
+			return 0, err
+		}
+		if PGCopyFallbackHook != nil {
+			PGCopyFallbackHook(err)
+		}
+	}
+	return db.insertEventsByRow(events, onProgress)
+}
+
+// insertEventsByRow inserts events with one prepared INSERT per row.
+func (db *PostgresStore) insertEventsByRow(events []*model.Event, onProgress func(count int)) (int, error) {
 	tx, err := db.conn.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("beginning transaction: %w", err)
@@ -661,7 +634,7 @@ func (db *PostgresStore) GetMinMaxDate() (minDate, maxDate string, err error) {
 	err = db.conn.QueryRow(
 		`SELECT COALESCE(to_char(min(datetime), 'YYYY-MM-DD HH24:MI:SS'), ''),
 		        COALESCE(to_char(max(datetime), 'YYYY-MM-DD HH24:MI:SS'), '')
-		 FROM log2timeline WHERE datetime > '1970-01-01' AND datetime < '2100-01-01'`,
+		 FROM log2timeline WHERE `+PlausibleDateGuard,
 	).Scan(&minDate, &maxDate)
 	return
 }
@@ -733,33 +706,7 @@ func (db *PostgresStore) GetDistinctValues(fieldName string) (map[string]int64, 
 // GetDistinctValuesFiltered returns distinct values and counts for a column, scoped to a WHERE clause.
 // Does not include examiner_notes data (scoped queries target log2timeline rows only).
 func (db *PostgresStore) GetDistinctValuesFiltered(fieldName, whereClause string, whereArgs []interface{}) (map[string]int64, error) {
-	if !isValidField(fieldName) {
-		return nil, fmt.Errorf("invalid field name: %s", fieldName)
-	}
-
-	col := pgQuoteCol(fieldName)
-	q := fmt.Sprintf(
-		"SELECT %s, COUNT(%s) FROM log2timeline WHERE %s GROUP BY %s",
-		col, col, whereClause, col)
-
-	rows, err := db.conn.Query(q, whereArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	result := make(map[string]int64)
-	for rows.Next() {
-		var value string
-		var count int64
-		if err := rows.Scan(&value, &count); err != nil {
-			return nil, err
-		}
-		if value != "" {
-			result[value] = count
-		}
-	}
-	return result, rows.Err()
+	return distinctValuesScoped(db.conn, db.dialect, fieldName, whereClause, whereArgs)
 }
 
 // GetMinMaxDateFiltered returns min/max datetime values scoped to a WHERE clause.
@@ -768,7 +715,7 @@ func (db *PostgresStore) GetMinMaxDateFiltered(whereClause string, whereArgs []i
 	q := fmt.Sprintf(
 		`SELECT COALESCE(to_char(min(datetime), 'YYYY-MM-DD HH24:MI:SS'), ''),
 		        COALESCE(to_char(max(datetime), 'YYYY-MM-DD HH24:MI:SS'), '')
-		 FROM log2timeline WHERE datetime > '1970-01-01' AND datetime < '2100-01-01' AND (%s)`,
+		 FROM log2timeline WHERE `+PlausibleDateGuard+` AND (%s)`,
 		whereClause)
 	err = db.conn.QueryRow(q, whereArgs...).Scan(&minDate, &maxDate)
 	return
