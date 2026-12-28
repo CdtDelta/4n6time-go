@@ -218,7 +218,7 @@ The datetime column is second precision, like every other format. The full-preci
 
 **FsEvents times are approximate.** mac_apt's FsEvents output records the modification time of the fseventsd log file that held the events, not the time of each event. The event type says so.
 
-**Unparseable timestamps:** if a timestamp value cannot be read, the row still imports, but that value makes no event. A notice reports how many values were skipped. Logging records up to 10 examples per file, as `row <n>, column <name>: "<value>"`, where row 1 is the header row of the CSV. To get the examples, turn on logging under Help > Logging and import the file again.
+**Timestamps that are not a time:** every imported event is checked before it is stored. A date must be a real date and time in a known form; it is stored in UTC, and a UTC offset in the file is applied. Text that is not a time is counted. When the row is one event (L2T CSV, dynamic CSV, Plaso JSONL, TLN), the event is kept, shown as "Not a time", and the original text is added to its extra field. When the format makes one event per timestamp column (EZ Tools, mac_apt), that value makes no event and the rest of the row still imports. A notice reports the count, File > Imports... keeps it with the first and last event date of each import, and logging records up to 10 examples per file. Advanced search finds events with no time with `datetime IS NULL`.
 
 ### PostgreSQL Support
 

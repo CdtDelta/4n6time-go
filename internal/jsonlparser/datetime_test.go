@@ -158,7 +158,7 @@ func TestReadEvents_NoDateTimeObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"Not a time", "1970-01-01 00:00:00"} {
+	for i, want := range []string{"", "1970-01-01 00:00:00"} {
 		if got := result.Events[i].Datetime; got != want {
 			t.Errorf("%s datetime = %q, want %q", result.Events[i].Desc, got, want)
 		}

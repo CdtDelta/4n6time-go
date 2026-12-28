@@ -110,6 +110,10 @@ type Store interface {
 	CreateImport(rec model.ImportRecord) (int64, error)
 	FinalizeImport(id int64, eventCount int, status, errorMessage string) error
 	GetImports() ([]model.ImportRecord, error)
+	// SaveImportSummary stores what the import gate saw for one import:
+	// dated, undated, and unparseable counts and the first and last datetime.
+	// GetImports and GetImport return it as ImportRecord.Summary.
+	SaveImportSummary(id int64, s model.ImportSummary) error
 	GetImport(id int64) (*model.ImportRecord, error)
 
 	// Cached statistics in l2t_stats (see StatEventCount). GetStat's ok is

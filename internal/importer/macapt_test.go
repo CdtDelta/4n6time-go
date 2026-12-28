@@ -279,7 +279,7 @@ func TestImportFileReportsUnparseable(t *testing.T) {
 	if p.Unparseable != 1 {
 		t.Errorf("Progress.Unparseable = %d, want 1", p.Unparseable)
 	}
-	const wantLog = "INFO Biome.csv: 1 unparseable timestamp value(s) skipped"
+	const wantLog = "INFO Biome.csv: 1 unparseable timestamp value(s)"
 	if !containsString(logs, wantLog) {
 		t.Errorf("logs = %v, want %q", logs, wantLog)
 	}
@@ -297,7 +297,7 @@ func TestImportFileReportsUnparseable(t *testing.T) {
 		t.Fatalf("ImportFile(clean): %v", err)
 	}
 	for _, l := range logs {
-		if strings.Contains(l, "unparseable") {
+		if strings.Contains(l, "unparseable timestamp") {
 			t.Errorf("clean import logged %q", l)
 		}
 	}

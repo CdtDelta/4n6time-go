@@ -57,7 +57,9 @@ func TestNotesMatrixPushDatetimes(t *testing.T) {
 		"T":          "2025-01-10T11:00:00Z",
 		"TZ":         "2025-01-10T12:00:00Z",
 		"fractional": "2025-01-10T13:00:00.5Z",
-		"junk":       "Not a time",
+		// Since v0.21.0 text that is not a time is stored as NULL on
+		// SQLite too, and reads back empty.
+		"junk": "",
 	}
 	wantNotes := map[string]string{"pasted note": "2025-06-30T18:00:00Z", "typed note": "2025-06-30T19:00:00Z"}
 	checkDatetimes(t, "SQLite push read", read, wantEvents)
@@ -90,9 +92,8 @@ func TestNotesMatrixPushDatetimes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PostgreSQL GetExaminerNotes: %v", err)
 	}
-	// pgSanitizeDatetime stores a non-datetime as NULL, as v0.17.0 did, so it
-	// reads back empty. Every real datetime survives byte for byte.
-	wantEvents["junk"] = ""
+	// A non-datetime is NULL on both databases and reads back empty. Every
+	// real datetime survives byte for byte.
 	checkDatetimes(t, "PostgreSQL events", back, wantEvents)
 	checkDatetimes(t, "PostgreSQL notes", backNotes, wantNotes)
 }

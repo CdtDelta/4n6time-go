@@ -70,4 +70,31 @@ type ImportRecord struct {
 	// complete and in_progress imports, and for imports recorded before
 	// v0.19.0 (the column is NULL there).
 	ErrorMessage string `json:"error_message"`
+	// Summary is what the import gate saw (v0.21.0). It is nil for imports
+	// recorded by an earlier version.
+	Summary *ImportSummary `json:"summary,omitempty"`
+}
+
+// ImportSummary is the sanity summary of one import: what its timestamps
+// turned out to be. An examiner reads it to see at once that a file's times
+// are in the expected years and that nothing was dropped quietly.
+type ImportSummary struct {
+	// Dated is the number of events stored with a time.
+	Dated int64 `json:"dated"`
+	// Undated is the number of events stored with no time.
+	Undated int64 `json:"undated"`
+	// Unparseable is the number of timestamp values that held text that is
+	// not a time. Each one became an undated event, or no event when the
+	// format makes one event per timestamp column.
+	Unparseable int64 `json:"unparseable"`
+	// OutOfRange is the number of dated events before 1970 or more than a
+	// day after the import. They are stored as read.
+	OutOfRange int64 `json:"out_of_range"`
+	// TextCleaned is the number of events with a text field that held bytes
+	// that are not valid UTF-8 or a NUL, which were replaced or removed.
+	TextCleaned int64 `json:"text_cleaned"`
+	// Earliest and Latest are the first and last stored datetimes, empty
+	// when no event has a time.
+	Earliest string `json:"earliest"`
+	Latest   string `json:"latest"`
 }

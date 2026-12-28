@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // insertEventColumns lists the columns of InsertEventSQL in parameter order,
@@ -28,7 +29,7 @@ func pgInsertEventArgs(e *model.Event) []interface{} {
 		pgSanitizeString(e.User), pgSanitizeString(e.Host), pgSanitizeString(e.Desc),
 		pgSanitizeString(e.Filename), pgSanitizeString(e.Inode),
 		pgSanitizeString(e.Notes), pgSanitizeString(e.Format), pgSanitizeString(e.Extra),
-		pgSanitizeDatetime(e.Datetime), pgSanitizeString(e.ReportNotes),
+		eventDatetimeArg(e.Datetime), pgSanitizeString(e.ReportNotes),
 		pgSanitizeString(e.InReport), pgSanitizeString(e.Tag), pgSanitizeString(e.Color),
 		e.Offset, e.StoreNumber,
 		e.StoreIndex, e.VSSStoreNumber, pgSanitizeString(e.URL),
@@ -83,3 +84,32 @@ func formatInsertValue(v interface{}) string {
 		return fmt.Sprintf("%v", x)
 	}
 }
+
+// eventDatetimeArg converts an event's datetime to its column value on either
+// database: the canonical "YYYY-MM-DD HH:MM:SS" in UTC, or SQL NULL.
+//
+// NULL is the one stored value for "no time" (v0.21.0). It covers an empty
+// string, the markers tools write for an unset time ("Not a time",
+// 0000-00-00), and any text that is not a time. Imports reach this already
+// checked by the import gate, which counts what it rejects; this is the
+// second check, and the only one for a push from a database written by an
+// earlier version, whose SQLite datetime column can hold any text.
+//
+// A datetime in another accepted layout, such as one with a UTC offset, is
+// converted, not cut. A fraction of a second is kept: imports store whole
+// seconds, but a database from another tool or an earlier version can hold
+// fractions, and a push must not change them.
+func eventDatetimeArg(s string) interface{} {
+	if timeparse.IsCanonical(s) {
+		return s
+	}
+	t, kind := timeparse.Parse(s)
+	if kind != timeparse.Valid {
+		return nil
+	}
+	return t.UTC().Format(storedFractionLayout)
+}
+
+// storedFractionLayout is the canonical layout plus a fraction when there is
+// one.
+const storedFractionLayout = "2006-01-02 15:04:05.999999999"

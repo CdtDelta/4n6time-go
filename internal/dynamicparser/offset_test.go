@@ -16,7 +16,11 @@ func TestNormalizeDatetime_Offsets(t *testing.T) {
 		{"2024-01-15T09:50:00", "2024-01-15 09:50:00", false},
 		{"2024-01-15 09:50:00", "2024-01-15 09:50:00", false},
 		{"0000-00-00T00:00:00+00:00", "", false},
-		{"Not set", "Not set", false},
+		{"Not set", "", false},
+		// Text that is not a time comes back as written, for the import gate.
+		{"garbage value that is long enough", "garbage value that is long enough", false},
+		{"1706954400", "1706954400", false},
+		{"02/03/2024 10:00:00", "02/03/2024 10:00:00", false},
 		{"-", "", false},
 	}
 	for _, tc := range tests {

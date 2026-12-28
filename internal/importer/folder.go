@@ -135,7 +135,7 @@ func ImportFolderRecursive(root string, store database.Store, label string, logf
 			Filename: filepath.ToSlash(e.rel),
 			Label:    label,
 			Format:   e.label,
-		}, logf, func(s database.Store) (int, error) {
+		}, &prog, logf, func(s database.Store) (int, error) {
 			return e.format.Import(e.path, s, &prog)
 		})
 		if res.ID == 0 {

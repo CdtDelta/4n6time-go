@@ -44,7 +44,7 @@ func TestImportPlasoJSONLDatetimes(t *testing.T) {
 	}
 
 	t.Run("sqlite", func(t *testing.T) {
-		check(t, newImportTestApp(t), "Not a time")
+		check(t, newImportTestApp(t), "")
 	})
 	t.Run("postgres", func(t *testing.T) {
 		store, err := database.CreatePostgres(mxCreatePGDatabase(t), nil)

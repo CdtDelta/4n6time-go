@@ -2,6 +2,34 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.21.0 (2026-12-28)
+
+**Reimport notice.** This release changes how timestamps are read on import. Events already in a database keep what the older version stored. If a database holds EZ Tools data written with a UTC offset other than `+00:00`, L2T CSV rows with a bad date or time, or dynamic CSV or Plaso JSONL rows whose date was not a time, import the source files again into a new database. See "Fixed" for what was wrong.
+
+### Fixed
+
+- **EZ Tools timestamps with a UTC offset are converted to UTC.** A value such as `02/03/2024 10:00:00 -05:00` was stored as `2024-02-03 10:00:00`, with the offset dropped, so the event was 5 hours off. It is now stored as `2024-02-03 15:00:00`. Values with `+00:00` were already right. SrumECmd's ExeTimestamp is the known column in this form; other columns were not checked against real output with a non-zero offset.
+- **EZ Tools timestamps in ISO form are imported.** A value such as `2024-02-03T10:00:00Z` made no event and was not counted.
+- **Impossible dates are no longer stored.** EZ Tools checked only the punctuation, so `2024-13-45 99:99:99` was stored as a time. It is now counted as not a time.
+- **Dynamic CSV no longer stores text as a time.** A date column holding other text was cut to 19 characters and stored; a bare number or a US-style date was stored as typed. These events are now kept with no time.
+- **L2T CSV no longer invents a time.** A row with a real date and a bad time got midnight, a bad date became `0000-00-00`, and a one-digit hour such as `1:02:03` was stored unpadded, so it sorted wrong. Both columns must now be real, and a one-digit hour is padded.
+- **Plaso JSONL no longer stores an unrecognized date string as a time.**
+- **TLN lines whose time is not a number are kept** with no time. They were dropped.
+- **AmcacheParser DevicePnps keeps DriverVerDate.** It is a date with no time (`06-21-2006`), so it never made an event and the value was lost. It is now in the extra field of the row's event.
+
+### Changed
+
+- **One shared timestamp reader.** Every format's dates go through one parser with a fixed list of accepted forms. It converts to UTC, applies an offset when the file has one, and never guesses: a value is a real date and time, or it is not a time.
+- **Every imported event is checked before it is stored.** The check counts what was not a time for every format, not only mac_apt. When the row is one event (L2T CSV, dynamic CSV, Plaso JSONL, TLN), the event is kept with no time and the original text is added to its extra field as `unparsed_datetime: ...`. When the format makes one event per timestamp column (EZ Tools, mac_apt), that value makes no event. The count is shown after the import and the log lists up to 10 examples per file.
+- **An event with no time is stored the same way on SQLite and PostgreSQL**, as NULL, and shown as "Not a time" in the grid and the detail panel. Before, there were four forms: an empty string, `0000-00-00 00:00:00`, the text `Not a time`, and NULL on PostgreSQL only, so a date filter could return different rows on the two databases. Advanced search finds these events with `datetime IS NULL`. **A script or saved query that looked for `datetime = ''` or `datetime = 'Not a time'` needs updating** for newly imported data.
+- **File > Imports... shows a timestamp summary for each import:** the first and last event date, and how many timestamps were not a time, how many events have no time, and how many are before 1970 or more than a day in the future. A file whose dates are all in the wrong decade is visible at a glance. Imports made by earlier versions show a dash.
+- **Text that is not valid UTF-8, or holds a NUL byte, is cleaned before it is stored** and counted. PostgreSQL rejects such text, which would have failed the whole import. This case was found by reading the code and has not been seen in real data.
+
+### Build and tests
+
+- Golden-file tests import one small file per format through the real import path and compare every stored value with a hand-written table.
+- The parity test's known differences drop from 15 to 14: a from-date filter now returns the same rows on SQLite and PostgreSQL.
+
 ## v0.20.0 (2026-12-27)
 
 ### Security

@@ -2739,3 +2739,14 @@ html, body, #root {
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* An event with no time: the grid shows "Not a time" in muted text. */
+.cell-no-time {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.imports-table .imports-checks {
+  max-width: 260px;
+  white-space: normal;
+}

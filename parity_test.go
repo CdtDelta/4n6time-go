@@ -90,7 +90,6 @@ var parityKnown = map[string]string{
 	"grid keyword percent@postgres":        "Q3: % in search text is a wildcard",
 	"grid filename underscore@sqlite":      "Q3: _ in search text is a wildcard",
 	"grid filename underscore@postgres":    "Q3: _ in search text is a wildcard",
-	"grid date from@parity":                "Q4: undated rows pass a from-date filter on one database only",
 	"date range@sqlite":                    "Q5: dates before 1970 are left out of the date range",
 	"date range@postgres":                  "Q5: dates before 1970 are left out of the date range",
 	"histogram all@sqlite":                 "Q5: dates before 1970 are left out of the histogram",
