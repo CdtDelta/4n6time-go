@@ -964,6 +964,20 @@ func (db *PostgresStore) ExecuteCountQueryContext(ctx context.Context, sqlStr st
 	return count, nil
 }
 
+// IndexOnlyReady reports whether an index-only scan of log2timeline is cheap:
+// at least nine tenths of the table's pages are marked all-visible, so the
+// scan does not have to visit the table to check each row. That is the state
+// after a VACUUM, which autovacuum runs by itself some time after an import
+// (PostgreSQL 13 and later). Before it, the grid pager's index path
+// (query.BuildDeepPageWindow) would be slower than the plain one, so the pager
+// asks first. Any error reads as not ready.
+func (db *PostgresStore) IndexOnlyReady(ctx context.Context) bool {
+	var visible, pages int64
+	err := db.conn.QueryRowContext(ctx,
+		"SELECT relallvisible, relpages FROM pg_class WHERE oid = to_regclass('log2timeline')").Scan(&visible, &pages)
+	return err == nil && pages > 0 && visible*10 >= pages*9
+}
+
 // pgHistogramRange formats the TIMESTAMP range as text so the bucket format
 // can be chosen the same way on both backends.
 const pgHistogramRange = "COALESCE(to_char(MIN(datetime), 'YYYY-MM-DD HH24:MI:SS'), ''), " +

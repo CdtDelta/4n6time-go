@@ -26,8 +26,16 @@ type BulkEditRow struct {
 // HistogramWindow is an explicit histogram range, as "YYYY-MM-DD HH:MM:SS"
 // text. When set, it fixes the bucket format and the window that notes must
 // fall in, instead of the matching evidence's range.
+//
+// DatetimeOnly is the caller's word that the WHERE restricts nothing but the
+// datetime column: the plausible date guard and, when set, the inclusive date
+// range RangeFrom to RangeTo (either may be empty). A store may then count
+// buckets through the datetime index instead of reading rows. From and To may
+// be empty, which leaves the window to the matching evidence.
 type HistogramWindow struct {
-	From, To string
+	From, To           string
+	DatetimeOnly       bool
+	RangeFrom, RangeTo string
 }
 
 // Store defines the interface for all database operations.

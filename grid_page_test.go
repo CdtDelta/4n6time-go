@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -163,6 +165,50 @@ func TestGridPagerPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { store.Close() })
 	pagerCheck(t, pagerFixture(t, store, "postgres"))
+}
+
+// A far page on PostgreSQL is found through the datetime index. With the
+// threshold at zero every unfiltered page takes that path, in both scan
+// directions, over runs of equal timestamps and into the events with no time
+// (where the pager falls back), and the walk must still match the reference.
+func TestGridPagerPostgresDeep(t *testing.T) {
+	dsn := mxCreatePGDatabase(t)
+	store, err := database.CreatePostgres(dsn, nil)
+	if err != nil {
+		t.Fatalf("CreatePostgres: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	app := pagerFixture(t, store, "postgres")
+
+	// Before a VACUUM the table has no all-visible pages and the pager must
+	// not take the index path.
+	served := 0
+	oldFrom, oldHook := deepPageFrom, deepPageHook
+	deepPageFrom, deepPageHook = 0, func() { served++ }
+	t.Cleanup(func() { deepPageFrom, deepPageHook = oldFrom, oldHook })
+	req := QueryRequest{Logic: "AND", OrderBy: "datetime", SearchMode: "simple", Page: 2, PageSize: 5}
+	if _, err := app.QueryEvents(req); err != nil {
+		t.Fatal(err)
+	}
+	if served != 0 {
+		t.Fatalf("index path taken %d times before VACUUM", served)
+	}
+
+	conn, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec("VACUUM ANALYZE log2timeline"); err != nil {
+		t.Fatalf("VACUUM: %v", err)
+	}
+	if !store.IndexOnlyReady(context.Background()) {
+		t.Fatal("IndexOnlyReady is false after VACUUM")
+	}
+	pagerCheck(t, app)
+	if served == 0 {
+		t.Fatal("the index path was never taken")
+	}
 }
 
 // The order is the same on both databases: dated rows by time, rows on one

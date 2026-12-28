@@ -20,7 +20,17 @@ type pageQuery interface {
 	Ordered() bool
 	BuildCombined() (string, []interface{})
 	BuildPageWindow(limit, offset int, desc bool) (string, []interface{})
+	BuildDeepPageWindow(limit, offset int, desc bool) (string, []interface{}, bool)
 }
+
+// deepPageFrom is the evidence offset past which a PostgreSQL page is found
+// through the datetime index (BuildDeepPageWindow). Below it the plain OFFSET
+// is as fast. A variable so tests can take the path on a small fixture.
+var deepPageFrom int64 = 20000
+
+// deepPageHook, when set, is called for each page served that way. Tests use
+// it to know the path was taken.
+var deepPageHook func()
 
 // loadGridPage returns one page of the grid: evidence and examiner notes that
 // match q, in q's order. q carries the page number and size for the fallback
@@ -39,7 +49,10 @@ type pageQuery interface {
 // reaches an end of the evidence; a note before the slice's first row or
 // after its last is outside the page either way. The database does every
 // comparison, so the order is its order.
-func loadGridPage(q pageQuery, page, pageSize int, evidenceTotal, notesTotal int64,
+//
+// deep, when not nil, is asked once whether a far page may be found through
+// the index alone (see BuildDeepPageWindow and PostgresStore.IndexOnlyReady).
+func loadGridPage(q pageQuery, page, pageSize int, evidenceTotal, notesTotal int64, deep func() bool,
 	run func(sql string, args []interface{}) ([]*model.Event, error)) ([]*model.Event, error) {
 	if !q.Ordered() || pageSize <= 0 || notesTotal > maxMergedNotes {
 		sql, args := q.BuildCombined()
@@ -66,10 +79,35 @@ func loadGridPage(q pageQuery, page, pageSize int, evidenceTotal, notesTotal int
 	if desc {
 		sqlOffset = evidenceTotal - to
 	}
-	sql, args := q.BuildPageWindow(int(limit), int(sqlOffset), desc)
-	rows, err := run(sql, args)
-	if err != nil {
-		return nil, err
+	var rows []*model.Event
+	var err error
+	loaded := false
+	if sqlOffset >= deepPageFrom && deep != nil {
+		if sql, args, ok := q.BuildDeepPageWindow(int(limit), int(sqlOffset), desc); ok && deep() {
+			rows, err = run(sql, args)
+			if err != nil {
+				return nil, err
+			}
+			// A short slice means the offset fell among events with no time,
+			// or the timeline changed under the query: read it the plain way.
+			var evidence int64
+			for _, e := range rows {
+				if e.ID >= 0 {
+					evidence++
+				}
+			}
+			loaded = evidence == limit
+			if loaded && deepPageHook != nil {
+				deepPageHook()
+			}
+		}
+	}
+	if !loaded {
+		sql, args := q.BuildPageWindow(int(limit), int(sqlOffset), desc)
+		rows, err = run(sql, args)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	events := make([]*model.Event, 0, pageSize)

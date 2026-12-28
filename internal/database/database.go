@@ -441,8 +441,11 @@ func (db *SQLiteStore) CountEvents(whereClause string, args []interface{}) (int6
 // GetMinMaxDate returns the earliest and latest datetime values in the database,
 // excluding the sentinel value '0000-00-00 00:00:00'.
 func (db *SQLiteStore) GetMinMaxDate() (minDate, maxDate string, err error) {
+	// One MIN or one MAX is read from the end of the datetime index; asked for
+	// together they walk the whole range (2.7 seconds on 7.8 million events).
 	err = db.conn.QueryRow(
-		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE "+PlausibleDateGuard,
+		"SELECT COALESCE((SELECT min(datetime) FROM log2timeline WHERE "+PlausibleDateGuard+
+			"), ''), COALESCE((SELECT max(datetime) FROM log2timeline WHERE "+PlausibleDateGuard+"), '')",
 	).Scan(&minDate, &maxDate)
 	return
 }

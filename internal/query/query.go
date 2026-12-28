@@ -414,6 +414,44 @@ func (q *Query) pageWindowSQL(where string, args []interface{}, limit, offset in
 	return sql, args
 }
 
+// BuildDeepPageWindow is BuildPageWindow for a page far into an unfiltered
+// timeline on PostgreSQL. ok is false when the query has a WHERE or is not
+// ordered by datetime, and the caller uses BuildPageWindow.
+//
+// OFFSET makes PostgreSQL visit the table row of everything it skips, which
+// is what a middle page of a large timeline spent its time on. Here the skip
+// is done in the datetime index alone: one index-only scan finds the datetime
+// at the offset, a second counts the rows before that datetime, and the page
+// is then read from that datetime on, skipping only the rows that share it.
+//
+// When the offset lands among the events with no time, the boundary is NULL
+// and the evidence slice comes back empty (GREATEST keeps the OFFSET, which
+// has no meaning then, from going negative); the caller sees fewer rows than it
+// asked for and runs BuildPageWindow instead.
+func (q *Query) BuildDeepPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
+	where, _ := q.whereSQL()
+	if where != "" || q.orderBy != "datetime" {
+		return "", nil, false
+	}
+	col, id := q.dialect.QuoteColumn(q.orderBy), q.dialect.IDColumn()
+	list := selectList(q.dialect)
+	var evidence string
+	if desc {
+		evidence = fmt.Sprintf("WITH page_start AS MATERIALIZED (SELECT %[1]s AS d FROM log2timeline ORDER BY %[1]s DESC NULLS FIRST LIMIT 1 OFFSET %[4]d) "+
+			"SELECT %[2]s FROM log2timeline WHERE %[1]s <= (SELECT d FROM page_start) ORDER BY %[1]s DESC NULLS FIRST, %[3]s DESC LIMIT %[5]d "+
+			"OFFSET GREATEST(0, %[4]d - (SELECT COUNT(*) FROM log2timeline WHERE %[1]s > (SELECT d FROM page_start)) - (SELECT COUNT(*) FROM log2timeline WHERE %[1]s IS NULL))",
+			col, list, id, offset, limit)
+	} else {
+		evidence = fmt.Sprintf("WITH page_start AS MATERIALIZED (SELECT %[1]s AS d FROM log2timeline ORDER BY %[1]s ASC NULLS LAST LIMIT 1 OFFSET %[4]d) "+
+			"SELECT %[2]s FROM log2timeline WHERE %[1]s >= (SELECT d FROM page_start) ORDER BY %[1]s ASC NULLS LAST, %[3]s ASC LIMIT %[5]d "+
+			"OFFSET GREATEST(0, %[4]d - (SELECT COUNT(*) FROM log2timeline WHERE %[1]s < (SELECT d FROM page_start)))",
+			col, list, id, offset, limit)
+	}
+	sql := "SELECT " + list + " FROM (SELECT * FROM (" + evidence + ") AS evidence_page UNION ALL SELECT * FROM " +
+		NotesSource(q.dialect) + ") AS log2timeline" + q.orderSQL(false)
+	return sql, nil, true
+}
+
 // tailSQL renders ORDER BY and LIMIT/OFFSET.
 func (q *Query) tailSQL() string {
 	sql := q.orderSQL(false)
@@ -754,6 +792,11 @@ func (rq *RawQuery) BuildNotesCount() (string, []interface{}) {
 func (rq *RawQuery) BuildPageWindow(limit, offset int, desc bool) (string, []interface{}) {
 	where, args := rq.rawWhereSQL()
 	return rq.pageWindowSQL(where, args, limit, offset, desc)
+}
+
+// BuildDeepPageWindow reports ok false: a raw clause always has a WHERE.
+func (rq *RawQuery) BuildDeepPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
+	return "", nil, false
 }
 
 // BuildWhere returns the WHERE predicate (without the WHERE keyword) and its

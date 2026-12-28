@@ -13,7 +13,14 @@ import (
 // 1601-01-01 00:00:00 (the Windows FILETIME zero, and the 0000 and 0001
 // zeroes before it), exactly 1970-01-01 00:00:00 (the Unix zero), and
 // 2100 onward.
-const PlausibleDateGuard = "datetime > '1601-01-01 00:00:00' AND datetime <> '1970-01-01 00:00:00' AND datetime < '2100-01-01 00:00:00'"
+const PlausibleDateGuard = "datetime > '" + plausibleDateLow + "' AND datetime <> '" + plausibleDateZero + "' AND datetime < '" + plausibleDateHigh + "'"
+
+// The guard's three values.
+const (
+	plausibleDateLow  = "1601-01-01 00:00:00"
+	plausibleDateZero = "1970-01-01 00:00:00"
+	plausibleDateHigh = "2100-01-01 00:00:00"
+)
 
 // distinctValuesScoped counts the distinct values of a column among the rows
 // a WHERE clause matches. It reads evidence and the examiner notes projected
