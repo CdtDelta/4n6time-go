@@ -1,14 +1,13 @@
 package eztoolparser
 
 import (
-	"encoding/csv"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
@@ -45,19 +44,8 @@ const (
 	ToolWxTCmdPackageIDs             = "WxTCmd PackageIDs"
 )
 
-// ReadResult contains the outcome of an EZ Tool CSV import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-	Tool     string
-	// UnparseableTimestamps counts timestamp column values that were not
-	// empty and not a time. Each one produced no event.
-	UnparseableTimestamps int
-	// UnparseableExamples describes up to maxExamples of them, as
-	// `row N, column C: "value"`.
-	UnparseableExamples []string
-}
+// ReadResult is the shared parser result. Label is the detected tool.
+type ReadResult = parsekit.Result
 
 // DetectTool reads the CSV header of a file and returns the detected EZ Tool
 // type name. Returns an empty string with a nil error if the file is a valid
@@ -70,9 +58,7 @@ func DetectTool(path string) (string, error) {
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -92,9 +78,7 @@ func ValidateFile(path string) error {
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -112,15 +96,20 @@ func ValidateFile(path string) error {
 // ReadEvents parses a single EZ Tool CSV file and returns expanded timeline events.
 // The onProgress callback is called every 10,000 source rows if non-nil.
 func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, sink, onProgress)
+	})
+}
+
+// Stream is ReadEvents with the events handed to sink in batches.
+func Stream(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -136,7 +125,8 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 	colIndex := buildColIndex(header)
 	tsColumns := timestampColumnsForTool(tool)
 
-	result := &ReadResult{Tool: tool}
+	result := parsekit.NewWriter(sink)
+	result.Label = tool
 	rowNum := 0
 
 	for {
@@ -151,115 +141,22 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		rowNum++
 
 		events, bad := expandRow(tool, row, colIndex, header, tsColumns)
-		result.addUnparseable(rowNum, bad)
+		addUnparseable(result, rowNum, bad)
 		if len(events) == 0 {
 			result.Excluded++
 			continue
 		}
 
-		result.Events = append(result.Events, events...)
-		result.Count += len(events)
+		if err := result.Add(events...); err != nil {
+			return nil, err
+		}
 
 		if onProgress != nil && rowNum%10000 == 0 {
 			onProgress(result.Count)
 		}
 	}
 
-	return result, nil
-}
-
-// ReadDirectory reads all .csv files in a directory, processes each through
-// ReadEvents, and combines results.
-func ReadDirectory(dirPath string, onProgress func(int)) (*ReadResult, error) {
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading directory: %w", err)
-	}
-
-	combined := &ReadResult{}
-	totalCount := 0
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if !strings.HasSuffix(strings.ToLower(entry.Name()), ".csv") {
-			continue
-		}
-
-		path := filepath.Join(dirPath, entry.Name())
-
-		// Wrap progress to accumulate across files
-		wrappedProgress := func(n int) {
-			if onProgress != nil {
-				onProgress(totalCount + n)
-			}
-		}
-
-		res, err := ReadEvents(path, wrappedProgress)
-		if err != nil {
-			// Skip files that are not recognized EZ Tool CSVs
-			continue
-		}
-
-		if combined.Tool == "" {
-			combined.Tool = res.Tool
-		} else if res.Tool != combined.Tool {
-			combined.Tool = "Mixed"
-		}
-
-		combined.Events = append(combined.Events, res.Events...)
-		combined.Count += res.Count
-		combined.Excluded += res.Excluded
-		combined.UnparseableTimestamps += res.UnparseableTimestamps
-		totalCount += res.Count
-	}
-
-	if combined.Count == 0 && combined.Excluded == 0 {
-		return nil, fmt.Errorf("no recognized EZ Tool CSV files found in directory")
-	}
-
-	return combined, nil
-}
-
-// bomStrippingReader wraps an io.Reader and strips a leading UTF-8 BOM if present.
-type bomStrippingReader struct {
-	r       io.Reader
-	checked bool
-}
-
-func newBOMStrippingReader(r io.Reader) io.Reader {
-	return &bomStrippingReader{r: r}
-}
-
-func (b *bomStrippingReader) Read(p []byte) (int, error) {
-	if b.checked {
-		return b.r.Read(p)
-	}
-	b.checked = true
-
-	// Read enough to check for BOM
-	buf := make([]byte, 3)
-	n, err := io.ReadFull(b.r, buf)
-	if err != nil && err != io.ErrUnexpectedEOF {
-		return 0, err
-	}
-
-	start := 0
-	if n >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF {
-		start = 3
-	}
-
-	// Copy remaining BOM-stripped bytes into p
-	remaining := buf[start:n]
-	copy(p, remaining)
-	if len(remaining) >= len(p) {
-		return len(p), nil
-	}
-
-	// Read more from underlying reader
-	nn, err := b.r.Read(p[len(remaining):])
-	return len(remaining) + nn, err
+	return result.Finish()
 }
 
 // trimHeader trims whitespace and carriage returns from header columns.
@@ -452,23 +349,16 @@ type badTimestamp struct {
 	value  string
 }
 
-// maxExamples caps the unparseable-value examples kept per file.
-const maxExamples = 10
-
 // addUnparseable counts the bad timestamp values of one row and keeps the
 // first few as examples for the log.
-func (r *ReadResult) addUnparseable(rowNum int, bad []badTimestamp) {
-	r.UnparseableTimestamps += len(bad)
+func addUnparseable(w *parsekit.Writer, rowNum int, bad []badTimestamp) {
+	w.UnparseableTimestamps += len(bad)
 	for _, b := range bad {
-		if len(r.UnparseableExamples) >= maxExamples {
-			return
-		}
 		value := strings.Join(strings.Fields(b.value), " ")
 		if len(value) > 80 {
 			value = value[:80]
 		}
-		r.UnparseableExamples = append(r.UnparseableExamples,
-			fmt.Sprintf(`row %d, column %s: "%s"`, rowNum, b.column, value))
+		w.AddExample(rowNum, b.column, value)
 	}
 }
 
@@ -708,14 +598,11 @@ func mappedColumnsForTool(tool string) []string {
 
 // buildExtra builds the extra field from tool-specific extra columns plus remaining unmapped columns.
 func buildExtra(tool string, row []string, colIndex map[string]int, header []string, tsColumns []string) string {
-	var parts []string
+	var extra parsekit.Extra
 
 	// Add tool-specific extra columns (in order, non-empty only)
 	for _, col := range extraColumnsForTool(tool) {
-		v := colVal(row, colIndex, col)
-		if v != "" {
-			parts = append(parts, col+": "+v)
-		}
+		extra.Add(col, colVal(row, colIndex, col))
 	}
 
 	// Build set of columns already accounted for
@@ -735,16 +622,12 @@ func buildExtra(tool string, row []string, colIndex map[string]int, header []str
 		if i >= len(header) {
 			break
 		}
-		val = strings.TrimSpace(strings.TrimRight(val, "\r"))
-		if val == "" {
-			continue
-		}
 		col := header[i]
 		if skip[col] {
 			continue
 		}
-		parts = append(parts, col+": "+val)
+		extra.Add(col, strings.TrimSpace(strings.TrimRight(val, "\r")))
 	}
 
-	return strings.Join(parts, "; ")
+	return extra.String()
 }

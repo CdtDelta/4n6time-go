@@ -53,6 +53,33 @@ func (s *stampingStore) InsertEvents(events []*model.Event, onProgress func(int)
 	return s.Store.InsertEvents(events, onProgress)
 }
 
+// BeginEventInsert is InsertEvents a batch at a time: every batch is checked
+// and stamped on its way to the wrapped store's inserter.
+func (s *stampingStore) BeginEventInsert(onProgress func(int)) (database.EventInserter, error) {
+	ins, err := database.BeginInsert(s.Store, onProgress)
+	if err != nil {
+		return nil, err
+	}
+	return &stampingInserter{EventInserter: ins, store: s}, nil
+}
+
+var _ database.StreamInserter = (*stampingStore)(nil)
+
+type stampingInserter struct {
+	database.EventInserter
+	store *stampingStore
+}
+
+func (i *stampingInserter) Add(events []*model.Event) error {
+	for _, e := range events {
+		if e != nil {
+			i.store.gate.check(e)
+			e.ImportID = i.store.importID
+		}
+	}
+	return i.EventInserter.Add(events)
+}
+
 // trackedSpec describes the l2t_imports row for one file.
 type trackedSpec struct {
 	Filename string

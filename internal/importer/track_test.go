@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cdtdelta/4n6time/internal/database"
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 )
 
 // captureStore keeps every event handed to InsertEvent and InsertEvents so a
@@ -312,5 +314,79 @@ func TestExportedHeaderDetectionUnchanged(t *testing.T) {
 	}
 	if got[0] != got[1] {
 		t.Errorf("detection changed when import_file was appended: before %q, after %q", got[0], got[1])
+	}
+}
+
+// A file is inserted as it is read. One that turns out to be unreadable
+// part-way through leaves none of its events behind.
+func TestImportFileFailingMidFileInsertsNothing(t *testing.T) {
+	store := openTestStore(t)
+	var b strings.Builder
+	b.WriteString("Time|Source|Host|User|Description\n")
+	lines := parsekit.BatchSize*2 + 10 // two full batches reach the store first
+	for i := 0; i < lines; i++ {
+		fmt.Fprintf(&b, "%d|EVT|host|user|event %d\n", 1700000000+i, i)
+	}
+	b.WriteString(strings.Repeat("x", 2<<20) + "\n") // longer than a line may be
+	path := filepath.Join(t.TempDir(), "broken.tln")
+	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	format, label, err := DetectFile(path)
+	if err != nil {
+		t.Fatalf("DetectFile: %v", err)
+	}
+	res, err := ImportFile(path, format, label, "", store, &Progress{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "reading TLN") {
+		t.Fatalf("ImportFile error = %v, want a TLN read error", err)
+	}
+	if res.Count != 0 {
+		t.Errorf("Count = %d, want 0", res.Count)
+	}
+	n, err := store.CountEvents("", nil)
+	if err != nil || n != 0 {
+		t.Errorf("%d events stored after a failed read (%v), want 0", n, err)
+	}
+	rec, err := store.GetImport(res.ID)
+	if err != nil || rec == nil || rec.Status != model.ImportStatusFailed || rec.EventCount != 0 {
+		t.Errorf("import record = %+v, %v; want failed with 0 events", rec, err)
+	}
+}
+
+// A file larger than one batch goes in whole, stamped with its import.
+func TestImportFileStreamsSeveralBatches(t *testing.T) {
+	store := openTestStore(t)
+	var b strings.Builder
+	b.WriteString("Time|Source|Host|User|Description\n")
+	lines := parsekit.BatchSize*2 + 10
+	for i := 0; i < lines; i++ {
+		fmt.Fprintf(&b, "%d|EVT|host|user|event %d\n", 1700000000+i, i)
+	}
+	path := filepath.Join(t.TempDir(), "big.tln")
+	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	format, label, err := DetectFile(path)
+	if err != nil {
+		t.Fatalf("DetectFile: %v", err)
+	}
+	var started, reported []int
+	p := &Progress{
+		InsertStart: func(total int) { started = append(started, total) },
+		Inserting:   func(count, total int) { reported = append(reported, count, total) },
+	}
+	res, err := ImportFile(path, format, label, "", store, p, nil)
+	if err != nil || res.Count != lines {
+		t.Fatalf("ImportFile = %d, %v; want %d", res.Count, err, lines)
+	}
+	if res.Summary.Dated != int64(lines) {
+		t.Errorf("summary dated = %d, want %d", res.Summary.Dated, lines)
+	}
+	n, err := store.CountEvents("import_id = ?", []interface{}{res.ID})
+	if err != nil || n != int64(lines) {
+		t.Errorf("%d events carry the import id (%v), want %d", n, err, lines)
+	}
+	if !reflect.DeepEqual(started, []int{lines}) || !reflect.DeepEqual(reported, []int{lines, lines}) {
+		t.Errorf("InsertStart %v, Inserting %v; want [%d] and [%d %d]", started, reported, lines, lines, lines)
 	}
 }

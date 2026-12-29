@@ -35,8 +35,8 @@ func TestDetectEvtxECmd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolEvtxECmd {
-		t.Errorf("expected tool %q, got %q", ToolEvtxECmd, res.Tool)
+	if res.Label != ToolEvtxECmd {
+		t.Errorf("expected tool %q, got %q", ToolEvtxECmd, res.Label)
 	}
 }
 
@@ -45,8 +45,8 @@ func TestDetectPECmd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolPECmd {
-		t.Errorf("expected tool %q, got %q", ToolPECmd, res.Tool)
+	if res.Label != ToolPECmd {
+		t.Errorf("expected tool %q, got %q", ToolPECmd, res.Label)
 	}
 }
 
@@ -55,8 +55,8 @@ func TestDetectLECmd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolLECmd {
-		t.Errorf("expected tool %q, got %q", ToolLECmd, res.Tool)
+	if res.Label != ToolLECmd {
+		t.Errorf("expected tool %q, got %q", ToolLECmd, res.Label)
 	}
 }
 
@@ -65,8 +65,8 @@ func TestDetectJLECmdAutomatic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolJLECmdAutomatic {
-		t.Errorf("expected tool %q, got %q", ToolJLECmdAutomatic, res.Tool)
+	if res.Label != ToolJLECmdAutomatic {
+		t.Errorf("expected tool %q, got %q", ToolJLECmdAutomatic, res.Label)
 	}
 }
 
@@ -75,8 +75,8 @@ func TestDetectJLECmdCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolJLECmdCustom {
-		t.Errorf("expected tool %q, got %q", ToolJLECmdCustom, res.Tool)
+	if res.Label != ToolJLECmdCustom {
+		t.Errorf("expected tool %q, got %q", ToolJLECmdCustom, res.Label)
 	}
 }
 
@@ -85,8 +85,8 @@ func TestDetectAmcacheUnassociatedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheUnassociatedFiles {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheUnassociatedFiles, res.Tool)
+	if res.Label != ToolAmcacheUnassociatedFiles {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheUnassociatedFiles, res.Label)
 	}
 }
 
@@ -95,8 +95,8 @@ func TestDetectAmcacheDeviceContainers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDeviceContainers {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheDeviceContainers, res.Tool)
+	if res.Label != ToolAmcacheDeviceContainers {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheDeviceContainers, res.Label)
 	}
 }
 
@@ -105,8 +105,8 @@ func TestDetectAmcacheDevicePnps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDevicePnps {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheDevicePnps, res.Tool)
+	if res.Label != ToolAmcacheDevicePnps {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheDevicePnps, res.Label)
 	}
 }
 
@@ -115,8 +115,8 @@ func TestDetectAmcacheDriveBinaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDriveBinaries {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheDriveBinaries, res.Tool)
+	if res.Label != ToolAmcacheDriveBinaries {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheDriveBinaries, res.Label)
 	}
 }
 
@@ -125,8 +125,8 @@ func TestDetectAmcacheDriverPackages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDriverPackages {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheDriverPackages, res.Tool)
+	if res.Label != ToolAmcacheDriverPackages {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheDriverPackages, res.Label)
 	}
 }
 
@@ -135,8 +135,8 @@ func TestDetectAmcacheShortCuts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheShortCuts {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheShortCuts, res.Tool)
+	if res.Label != ToolAmcacheShortCuts {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheShortCuts, res.Label)
 	}
 }
 
@@ -145,8 +145,8 @@ func TestDetectSrumECmdAppTimeline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdAppTimeline {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdAppTimeline, res.Tool)
+	if res.Label != ToolSrumECmdAppTimeline {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdAppTimeline, res.Label)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestDetectSrumECmdEnergyUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdEnergyUsage {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdEnergyUsage, res.Tool)
+	if res.Label != ToolSrumECmdEnergyUsage {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdEnergyUsage, res.Label)
 	}
 }
 
@@ -165,8 +165,8 @@ func TestDetectSrumECmdNetworkConnections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdNetworkConnections {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdNetworkConnections, res.Tool)
+	if res.Label != ToolSrumECmdNetworkConnections {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdNetworkConnections, res.Label)
 	}
 }
 
@@ -175,8 +175,8 @@ func TestDetectSrumECmdNetworkUsages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdNetworkUsages {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdNetworkUsages, res.Tool)
+	if res.Label != ToolSrumECmdNetworkUsages {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdNetworkUsages, res.Label)
 	}
 }
 
@@ -185,8 +185,8 @@ func TestDetectSrumECmdPushNotifications(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdPushNotifications {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdPushNotifications, res.Tool)
+	if res.Label != ToolSrumECmdPushNotifications {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdPushNotifications, res.Label)
 	}
 }
 
@@ -195,8 +195,8 @@ func TestDetectSrumECmdVfuprov(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdVfuprov {
-		t.Errorf("expected tool %q, got %q", ToolSrumECmdVfuprov, res.Tool)
+	if res.Label != ToolSrumECmdVfuprov {
+		t.Errorf("expected tool %q, got %q", ToolSrumECmdVfuprov, res.Label)
 	}
 }
 
@@ -205,8 +205,8 @@ func TestDetectMFTECmdMFT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolMFTECmdMFT {
-		t.Errorf("expected tool %q, got %q", ToolMFTECmdMFT, res.Tool)
+	if res.Label != ToolMFTECmdMFT {
+		t.Errorf("expected tool %q, got %q", ToolMFTECmdMFT, res.Label)
 	}
 }
 
@@ -215,8 +215,8 @@ func TestDetectSBECmd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSBECmd {
-		t.Errorf("expected tool %q, got %q", ToolSBECmd, res.Tool)
+	if res.Label != ToolSBECmd {
+		t.Errorf("expected tool %q, got %q", ToolSBECmd, res.Label)
 	}
 }
 
@@ -281,8 +281,8 @@ func TestMFTECmdBootReadEventsZeroEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolMFTECmdBoot {
-		t.Errorf("expected tool %q, got %q", ToolMFTECmdBoot, res.Tool)
+	if res.Label != ToolMFTECmdBoot {
+		t.Errorf("expected tool %q, got %q", ToolMFTECmdBoot, res.Label)
 	}
 	if len(res.Events) != 0 {
 		t.Errorf("expected 0 events for $Boot, got %d", len(res.Events))
@@ -534,8 +534,8 @@ func TestBOMHandling(t *testing.T) {
 				t.Errorf("ReadEvents failed for BOM file %s: %v", bf.file, err)
 				return
 			}
-			if res.Tool != bf.tool {
-				t.Errorf("tool = %q, want %q for %s", res.Tool, bf.tool, bf.file)
+			if res.Label != bf.tool {
+				t.Errorf("tool = %q, want %q for %s", res.Label, bf.tool, bf.file)
 			}
 		})
 	}
@@ -562,62 +562,6 @@ func TestValidateFileAcceptsEZTool(t *testing.T) {
 	err := ValidateFile(testFile(t, "20260320204231_PECmd_Output.csv"))
 	if err != nil {
 		t.Errorf("expected ValidateFile to accept PECmd CSV: %v", err)
-	}
-}
-
-// --- ReadDirectory ---
-
-func TestReadDirectory(t *testing.T) {
-	// Create a temp directory with a couple of EZ Tool CSVs
-	tmpDir := t.TempDir()
-
-	// Copy a small EZ Tool file
-	src, err := os.ReadFile(testFile(t, "amcache-testing_ShortCuts.csv"))
-	if err != nil {
-		t.Fatalf("failed to read source file: %v", err)
-	}
-	err = os.WriteFile(filepath.Join(tmpDir, "shortcuts1.csv"), src, 0644)
-	if err != nil {
-		t.Fatalf("failed to write file: %v", err)
-	}
-	err = os.WriteFile(filepath.Join(tmpDir, "shortcuts2.csv"), src, 0644)
-	if err != nil {
-		t.Fatalf("failed to write file: %v", err)
-	}
-	// Also write a non-CSV file that should be skipped
-	err = os.WriteFile(filepath.Join(tmpDir, "readme.txt"), []byte("not a csv"), 0644)
-	if err != nil {
-		t.Fatalf("failed to write file: %v", err)
-	}
-
-	res, err := ReadDirectory(tmpDir, nil)
-	if err != nil {
-		t.Fatalf("ReadDirectory failed: %v", err)
-	}
-
-	if res.Count == 0 {
-		t.Error("expected events from ReadDirectory")
-	}
-
-	// Should have processed both CSV files
-	// Each file has 72 data rows, each with 1 timestamp column
-	if res.Tool != ToolAmcacheShortCuts {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheShortCuts)
-	}
-}
-
-func TestReadDirectorySkipsUnrecognized(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Write only non-EZ Tool CSVs
-	err := os.WriteFile(filepath.Join(tmpDir, "random.csv"), []byte("a,b,c\n1,2,3\n"), 0644)
-	if err != nil {
-		t.Fatalf("failed to write file: %v", err)
-	}
-
-	_, err = ReadDirectory(tmpDir, nil)
-	if err == nil {
-		t.Error("expected ReadDirectory to return error when no recognized files found")
 	}
 }
 
@@ -742,8 +686,8 @@ func TestAmcacheDeviceContainersRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDeviceContainers {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheDeviceContainers)
+	if res.Label != ToolAmcacheDeviceContainers {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheDeviceContainers)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -775,8 +719,8 @@ func TestAmcacheDevicePnpsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDevicePnps {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheDevicePnps)
+	if res.Label != ToolAmcacheDevicePnps {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheDevicePnps)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -806,8 +750,8 @@ func TestAmcacheDriveBinariesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDriveBinaries {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheDriveBinaries)
+	if res.Label != ToolAmcacheDriveBinaries {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheDriveBinaries)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -840,8 +784,8 @@ func TestAmcacheDriverPackagesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheDriverPackages {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheDriverPackages)
+	if res.Label != ToolAmcacheDriverPackages {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheDriverPackages)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -877,8 +821,8 @@ func TestAmcacheShortCutsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheShortCuts {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheShortCuts)
+	if res.Label != ToolAmcacheShortCuts {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheShortCuts)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -939,8 +883,8 @@ func TestRBCmdRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolRBCmd {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolRBCmd)
+	if res.Label != ToolRBCmd {
+		t.Errorf("tool = %q, want %q", res.Label, ToolRBCmd)
 	}
 	if res.Count != 1 {
 		t.Fatalf("expected 1 event, got %d", res.Count)
@@ -1021,8 +965,8 @@ func TestAppCompatCacheParserRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAppCompatCacheParser {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAppCompatCacheParser)
+	if res.Label != ToolAppCompatCacheParser {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAppCompatCacheParser)
 	}
 	if res.Count != 1 {
 		t.Fatalf("expected 1 event, got %d", res.Count)
@@ -1108,8 +1052,8 @@ func TestSrumECmdAppResourceUseInfoRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolSrumECmdAppResourceUseInfo {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolSrumECmdAppResourceUseInfo)
+	if res.Label != ToolSrumECmdAppResourceUseInfo {
+		t.Errorf("tool = %q, want %q", res.Label, ToolSrumECmdAppResourceUseInfo)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -1164,8 +1108,8 @@ func TestDetectAmcacheUnassociatedFileEntriesStillWorks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheUnassociatedFiles {
-		t.Errorf("expected tool %q, got %q", ToolAmcacheUnassociatedFiles, res.Tool)
+	if res.Label != ToolAmcacheUnassociatedFiles {
+		t.Errorf("expected tool %q, got %q", ToolAmcacheUnassociatedFiles, res.Label)
 	}
 }
 
@@ -1204,8 +1148,8 @@ func TestAmcacheProgramEntriesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolAmcacheProgramEntries {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolAmcacheProgramEntries)
+	if res.Label != ToolAmcacheProgramEntries {
+		t.Errorf("tool = %q, want %q", res.Label, ToolAmcacheProgramEntries)
 	}
 	if res.Count == 0 {
 		t.Fatal("expected events, got 0")
@@ -1275,8 +1219,8 @@ func TestMFTECmdJRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolMFTECmdJ {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolMFTECmdJ)
+	if res.Label != ToolMFTECmdJ {
+		t.Errorf("tool = %q, want %q", res.Label, ToolMFTECmdJ)
 	}
 	if res.Count != 1 {
 		t.Fatalf("expected 1 event, got %d", res.Count)
@@ -1370,8 +1314,8 @@ func TestWxTCmdActivityRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEvents failed: %v", err)
 	}
-	if res.Tool != ToolWxTCmdActivity {
-		t.Errorf("tool = %q, want %q", res.Tool, ToolWxTCmdActivity)
+	if res.Label != ToolWxTCmdActivity {
+		t.Errorf("tool = %q, want %q", res.Label, ToolWxTCmdActivity)
 	}
 	if res.Count < 2 {
 		t.Fatalf("expected at least 2 events (StartTime + EndTime), got %d", res.Count)

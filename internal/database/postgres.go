@@ -521,63 +521,11 @@ func (db *PostgresStore) InsertEvent(e *model.Event) error {
 // transaction. The onProgress callback is called every 10,000 events with the current count.
 // Pass nil for onProgress if you don't need progress updates.
 //
-// A batch goes in with COPY (see copyEvents). If COPY fails before its
-// commit, nothing was written, and the batch is inserted one row at a time
-// instead, which either succeeds or names the event and the column that failed.
+// A batch goes in with COPY. If COPY fails, nothing of it was written, and
+// the batch is inserted one row at a time instead, which either succeeds or
+// names the event and the column that failed.
 func (db *PostgresStore) InsertEvents(events []*model.Event, onProgress func(count int)) (int, error) {
-	if len(events) >= pgCopyMinRows {
-		n, err := db.copyEvents(events, onProgress)
-		if err == nil {
-			return n, nil
-		}
-		var commitErr *copyCommitError
-		if errors.As(err, &commitErr) {
-			return 0, err
-		}
-		if PGCopyFallbackHook != nil {
-			PGCopyFallbackHook(err)
-		}
-	}
-	return db.insertEventsByRow(events, onProgress)
-}
-
-// insertEventsByRow inserts events with one prepared INSERT per row.
-func (db *PostgresStore) insertEventsByRow(events []*model.Event, onProgress func(count int)) (int, error) {
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(db.dialect.InsertEventSQL())
-	if err != nil {
-		return 0, fmt.Errorf("preparing insert statement: %w", err)
-	}
-	defer stmt.Close()
-
-	inserted := 0
-	for _, e := range events {
-		args := pgInsertEventArgs(e)
-		if _, err := stmt.Exec(args...); err != nil {
-			return inserted, wrapInsertError(err, inserted+1, args)
-		}
-		inserted++
-		if onProgress != nil && inserted%10000 == 0 {
-			onProgress(inserted)
-		}
-	}
-
-	// Same transaction as the rows: a failed import never changes the count,
-	// and concurrent imports add up under the row lock.
-	if err := incrementStat(tx, db.dialect, StatEventCount, inserted); err != nil {
-		return inserted, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return inserted, fmt.Errorf("committing transaction: %w", err)
-	}
-
-	return inserted, nil
+	return insertAll(db, events, onProgress)
 }
 
 // QueryEvents runs a SQL query and returns the matching events.

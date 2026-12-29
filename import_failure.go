@@ -76,10 +76,10 @@ func (a *App) importFailed(f ImportFailure, err error) error {
 	return err
 }
 
-// importFailureOutcome says what a failed import left behind. Every parser
-// reads the whole file before inserting, and both backends insert a file's
-// events in one transaction (InsertEvents), so a parse or insert failure adds
-// no events on either backend. Failures after the insert committed leave
+// importFailureOutcome says what a failed import left behind. A file's events
+// are inserted as they are parsed, and both backends keep them in one
+// transaction that commits only when the whole file has been read, so a parse
+// or insert failure adds no events on either backend. Failures after the insert committed leave
 // every event in place.
 func importFailureOutcome(f ImportFailure) string {
 	var msg string

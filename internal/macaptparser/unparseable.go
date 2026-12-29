@@ -1,14 +1,14 @@
 package macaptparser
 
 import (
-	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 )
 
-// maxExamples caps the unparseable-value examples kept per file. The log line
-// shows them all, so the cap keeps a badly broken file from flooding the log.
-const maxExamples = 10
+// maxExamples is the shared cap on examples kept per file.
+const maxExamples = parsekit.MaxExamples
 
 // maxExampleValue is the longest value shown in an example, in characters.
 const maxExampleValue = 80
@@ -62,7 +62,7 @@ func cellsFor(o *output, row map[string]string) []timeCell {
 
 // addExamples records the unparseable cells of one row, up to maxExamples in
 // total for the file. It runs only on rows the mapper reported as skipped.
-func (r *ReadResult) addExamples(o *output, row map[string]string, rowNum int) {
+func addExamples(r *parsekit.Writer, o *output, row map[string]string, rowNum int) {
 	for _, c := range cellsFor(o, row) {
 		if len(r.UnparseableExamples) >= maxExamples {
 			return
@@ -70,8 +70,7 @@ func (r *ReadResult) addExamples(o *output, row map[string]string, rowNum int) {
 		if _, ok := parseTimestamp(c.value); ok {
 			continue
 		}
-		r.UnparseableExamples = append(r.UnparseableExamples,
-			fmt.Sprintf(`row %d, column %s: "%s"`, rowNum, c.column, shortValue(c.value)))
+		r.AddExample(rowNum, c.column, shortValue(c.value))
 	}
 }
 

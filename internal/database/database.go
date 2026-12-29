@@ -335,59 +335,7 @@ func (db *SQLiteStore) InsertEvent(e *model.Event) error {
 // transaction. The onProgress callback is called every 10,000 events with the current count.
 // Pass nil for onProgress if you don't need progress updates.
 func (db *SQLiteStore) InsertEvents(events []*model.Event, onProgress func(count int)) (int, error) {
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	// A large batch into a new or small database builds the indexes after
-	// the rows instead of updating them for every row.
-	indexes, err := sqliteSetIndexesAside(tx, db.dialect, len(events))
-	if err != nil {
-		return 0, err
-	}
-
-	stmt, err := tx.Prepare(db.dialect.InsertEventSQL())
-	if err != nil {
-		return 0, fmt.Errorf("preparing insert statement: %w", err)
-	}
-	defer stmt.Close()
-
-	inserted := 0
-	for _, e := range events {
-		_, err := stmt.Exec(
-			e.Timezone, e.MACB, e.Source, e.SourceType, e.Type,
-			e.User, e.Host, e.Desc, e.Filename, e.Inode,
-			e.Notes, e.Format, e.Extra, eventDatetimeArg(e.Datetime), e.ReportNotes,
-			e.InReport, e.Tag, e.Color, e.Offset, e.StoreNumber,
-			e.StoreIndex, e.VSSStoreNumber, e.URL, e.RecordNumber,
-			e.EventID, e.EventType, e.SourceName, e.UserSID, e.ComputerName,
-			e.Bookmark, importIDArg(e.ImportID),
-		)
-		if err != nil {
-			return inserted, fmt.Errorf("inserting event %d: %w", inserted+1, err)
-		}
-		inserted++
-		if onProgress != nil && inserted%10000 == 0 {
-			onProgress(inserted)
-		}
-	}
-
-	if err := sqliteRestoreIndexes(tx, indexes); err != nil {
-		return inserted, err
-	}
-
-	// Same transaction as the rows: a failed import never changes the count.
-	if err := incrementStat(tx, db.dialect, StatEventCount, inserted); err != nil {
-		return inserted, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return inserted, fmt.Errorf("committing transaction: %w", err)
-	}
-
-	return inserted, nil
+	return insertAll(db, events, onProgress)
 }
 
 // QueryEvents runs a SQL query and returns the matching events.

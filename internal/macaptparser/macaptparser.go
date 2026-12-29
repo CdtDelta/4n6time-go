@@ -8,7 +8,6 @@ package macaptparser
 import (
 	"bufio"
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/textutil"
 )
 
@@ -97,22 +97,14 @@ var (
 // unrecognized rather than as an error.
 var ErrNotMacApt = errors.New("not a supported mac_apt output")
 
-// ReadResult contains the outcome of a mac_apt import.
-type ReadResult struct {
-	Events []*model.Event
-	Count  int
-	// Excluded counts rows skipped because they could not be decoded.
-	Excluded int
-	// UnparseableTimestamps counts non-empty timestamp values that did not
-	// parse under any accepted layout. Each one produces no event; the rest of
-	// its row still imports. Empty timestamp values are normal (Biome's
-	// Timestamp2 is usually empty) and are not counted.
-	UnparseableTimestamps int
-	// UnparseableExamples describes up to maxExamples unparseable values, as
-	// `row <n>, column <name>: "<value>"`. Row 1 is the CSV header; for JSONL
-	// the number is the line.
-	UnparseableExamples []string
-}
+// ReadResult is the shared parser result. Label is the mac_apt output.
+// Excluded counts rows that could not be decoded. UnparseableTimestamps counts
+// non-empty timestamp values that did not parse under any accepted layout:
+// each one produces no event, and the rest of its row still imports. Empty
+// timestamp values are normal (Biome's Timestamp2 is usually empty) and are
+// not counted. In UnparseableExamples, row 1 is the CSV header; for JSONL the
+// number is the line.
+type ReadResult = parsekit.Result
 
 // rowMapper turns one row, keyed by column name, into zero or more events.
 // It also reports how many non-empty timestamp values it could not parse.
@@ -157,16 +149,6 @@ var outputs = []*output{
 	{label: networkDetailsLabel, columns: networkDetailsColumns, mapRow: mapNetworkDetails},
 	{label: networkInterfacesLabel, columns: networkInterfacesColumns, mapRow: mapNetworkInterfaces},
 	{label: fileSharingLabel, columns: fileSharingColumns, mapRow: mapFileSharing},
-}
-
-// newCSVReader returns a reader configured for mac_apt CSV. Fields can span
-// lines inside quotes (ASL Message, CFURL headers), so LazyQuotes is on and
-// rows of differing width are accepted.
-func newCSVReader(r io.Reader) *csv.Reader {
-	reader := csv.NewReader(textutil.NewBOMStrippingReader(r))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
-	return reader
 }
 
 // newLineScanner returns a scanner over r with a line limit large enough for
@@ -236,7 +218,7 @@ func DetectCSV(path string) (string, bool, error) {
 	}
 	defer f.Close()
 
-	header, err := newCSVReader(f).Read()
+	header, err := parsekit.NewCSVReader(f).Read()
 	if err != nil {
 		return "", false, fmt.Errorf("reading header: %w", err)
 	}
@@ -295,16 +277,30 @@ func jsonlOutput(path string) (*output, error) {
 // ReadCSV parses a mac_apt CSV file. onProgress, if non-nil, is called about
 // every 10,000 events.
 func ReadCSV(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return StreamCSV(path, sink, onProgress)
+	})
+}
+
+// StreamCSV is ReadCSV with the events handed to sink in batches.
+func StreamCSV(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	o, err := csvOutput(path)
 	if err != nil {
 		return nil, err
 	}
-	return readFile(path, o, eachCSVRow, onProgress)
+	return readFile(path, o, eachCSVRow, sink, onProgress)
 }
 
 // ReadJSONL parses a mac_apt JSONL file. onProgress, if non-nil, is called
 // about every 10,000 events.
 func ReadJSONL(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return StreamJSONL(path, sink, onProgress)
+	})
+}
+
+// StreamJSONL is ReadJSONL with the events handed to sink in batches.
+func StreamJSONL(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	o, err := jsonlOutput(path)
 	if err != nil {
 		return nil, err
@@ -312,7 +308,7 @@ func ReadJSONL(path string, onProgress func(int)) (*ReadResult, error) {
 	if o == nil {
 		return nil, ErrNotMacApt
 	}
-	return readFile(path, o, eachJSONLRow, onProgress)
+	return readFile(path, o, eachJSONLRow, sink, onProgress)
 }
 
 // csvOutput returns the output a CSV file's header identifies.
@@ -323,7 +319,7 @@ func csvOutput(path string) (*output, error) {
 	}
 	defer f.Close()
 
-	header, err := newCSVReader(f).Read()
+	header, err := parsekit.NewCSVReader(f).Read()
 	if err != nil {
 		return nil, fmt.Errorf("reading header: %w", err)
 	}
@@ -334,37 +330,41 @@ func csvOutput(path string) (*output, error) {
 	return o, nil
 }
 
-// rowIterator calls fn for each row of path that decodes, keyed by the
+// rowIterator stops when fn returns false. It calls fn for each row of path that decodes, keyed by the
 // output's column names. It returns how many rows failed to decode.
-type rowIterator func(path string, o *output, fn func(row map[string]string, rowNum int)) (int, error)
+type rowIterator func(path string, o *output, fn func(row map[string]string, rowNum int) bool) (int, error)
 
-// readFile maps every row through the output's mapper and collects events.
-func readFile(path string, o *output, each rowIterator, onProgress func(int)) (*ReadResult, error) {
-	result := &ReadResult{}
+// readFile maps every row through the output's mapper and hands the events
+// to sink.
+func readFile(path string, o *output, each rowIterator, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
+	result := parsekit.NewWriter(sink)
+	result.Label = o.label
 	nextProgress := progressInterval
-	excluded, err := each(path, o, func(row map[string]string, rowNum int) {
+	excluded, err := each(path, o, func(row map[string]string, rowNum int) bool {
 		events, skipped := o.mapRow(row)
 		result.UnparseableTimestamps += skipped
 		if skipped > 0 {
-			result.addExamples(o, row, rowNum)
+			addExamples(result, o, row, rowNum)
 		}
-		result.Events = append(result.Events, events...)
-		result.Count += len(events)
+		if result.Add(events...) != nil {
+			return false
+		}
 		if onProgress != nil && result.Count >= nextProgress {
 			onProgress(result.Count)
 			nextProgress += progressInterval
 		}
+		return true
 	})
 	result.Excluded = excluded
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
+	return result.Finish()
 }
 
 // eachCSVRow streams the data rows of a mac_apt CSV file. The header must
 // match the output's columns exactly.
-func eachCSVRow(path string, o *output, fn func(row map[string]string, rowNum int)) (int, error) {
+func eachCSVRow(path string, o *output, fn func(row map[string]string, rowNum int) bool) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, fmt.Errorf("opening file: %w", err)
@@ -376,7 +376,7 @@ func eachCSVRow(path string, o *output, fn func(row map[string]string, rowNum in
 	if o.stripNUL {
 		src = nulStrippingReader{r: f}
 	}
-	reader := newCSVReader(src)
+	reader := parsekit.NewCSVReader(src)
 	header, err := reader.Read()
 	if err != nil {
 		return 0, fmt.Errorf("reading header: %w", err)
@@ -397,7 +397,9 @@ func eachCSVRow(path string, o *output, fn func(row map[string]string, rowNum in
 			excluded++
 			continue
 		}
-		fn(rowFromFields(o.columns, fields), rowNum)
+		if !fn(rowFromFields(o.columns, fields), rowNum) {
+			break
+		}
 	}
 	return excluded, nil
 }
@@ -417,7 +419,7 @@ func rowFromFields(columns, fields []string) map[string]string {
 }
 
 // eachJSONLRow streams the lines of a mac_apt JSONL file.
-func eachJSONLRow(path string, o *output, fn func(row map[string]string, rowNum int)) (int, error) {
+func eachJSONLRow(path string, o *output, fn func(row map[string]string, rowNum int) bool) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, fmt.Errorf("opening file: %w", err)
@@ -438,7 +440,9 @@ func eachJSONLRow(path string, o *output, fn func(row map[string]string, rowNum 
 			excluded++
 			continue
 		}
-		fn(row, lineNum)
+		if !fn(row, lineNum) {
+			break
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return excluded, fmt.Errorf("reading file at line %d: %w", lineNum+1, err)
@@ -561,15 +565,11 @@ var lineBreakRun = regexp.MustCompile(`[\r\n]+`)
 // of CR or LF inside a value becomes one space, so the extra column stays on
 // one line.
 func renderExtra(fields ...field) string {
-	var parts []string
+	var x parsekit.Extra
 	for _, f := range fields {
-		v := strings.TrimSpace(lineBreakRun.ReplaceAllString(f.value, " "))
-		if v == "" {
-			continue
-		}
-		parts = append(parts, f.key+": "+v)
+		x.Add(f.key, strings.TrimSpace(lineBreakRun.ReplaceAllString(f.value, " ")))
 	}
-	return strings.Join(parts, "; ")
+	return x.String()
 }
 
 // newEvent returns an event with the fields every mac_apt output shares.

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 )
 
 // --- Fixed-schema outputs: SpotlightConfig and Network_DHCP ---
@@ -537,8 +539,8 @@ func TestUnparseableExampleTruncated(t *testing.T) {
 	if len(events) != 0 || skipped != 1 {
 		t.Fatalf("events = %d, skipped = %d; want 0 and 1", len(events), skipped)
 	}
-	var r ReadResult
-	r.addExamples(&output{label: termSessionsLabel}, map[string]string{"Session_Start": long}, 2)
+	r := parsekit.NewWriter(nil)
+	addExamples(r, &output{label: termSessionsLabel}, map[string]string{"Session_Start": long}, 2)
 	if len(r.UnparseableExamples) != 1 {
 		t.Fatalf("%d examples, want 1", len(r.UnparseableExamples))
 	}

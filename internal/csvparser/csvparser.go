@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
@@ -28,15 +29,10 @@ var exportHeader = []string{
 	"offset", "store_number", "store_index", "vss_store_number", "bookmark",
 }
 
-// ReadResult contains the outcome of a CSV import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-	// NonUTC counts events per time zone, for zones other than UTC. Their
-	// datetimes are stored as written, not converted.
-	NonUTC map[string]int
-}
+// ReadResult is the shared parser result. NonUTC counts events per time zone,
+// for zones other than UTC. Their datetimes are stored as written, not
+// converted.
+type ReadResult = parsekit.Result
 
 // isUTC reports whether an L2T timezone value means UTC or names no zone.
 func isUTC(zone string) bool {
@@ -80,6 +76,13 @@ func ValidateHeader(path string) error {
 // Optionally limits the number of events (pass 0 for no limit).
 // An onProgress callback is called every 10,000 events if non-nil.
 func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func(count int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, dateFrom, dateTo, limit, sink, onProgress)
+	})
+}
+
+// Stream is ReadEvents with the events handed to sink in batches.
+func Stream(path string, dateFrom, dateTo string, limit int, sink parsekit.Sink, onProgress func(count int)) (*parsekit.Result, error) {
 	if err := ValidateHeader(path); err != nil {
 		return nil, fmt.Errorf("invalid CSV: %w", err)
 	}
@@ -90,9 +93,7 @@ func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newNullStripper(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1 // allow variable field counts
+	reader := parsekit.LenientCSV(newNullStripper(f))
 
 	// Skip header
 	if _, err := reader.Read(); err != nil {
@@ -100,7 +101,7 @@ func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func
 	}
 
 	filterByDate := dateFrom != "" && dateTo != ""
-	result := &ReadResult{}
+	result := parsekit.NewWriter(sink)
 
 	for {
 		row, err := reader.Read()
@@ -125,8 +126,9 @@ func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func
 		}
 
 		event := rowToEvent(row)
-		result.Events = append(result.Events, event)
-		result.Count++
+		if err := result.Add(event); err != nil {
+			return nil, err
+		}
 		if !isUTC(event.Timezone) {
 			if result.NonUTC == nil {
 				result.NonUTC = make(map[string]int)
@@ -139,7 +141,7 @@ func ReadEvents(path string, dateFrom, dateTo string, limit int, onProgress func
 		}
 	}
 
-	return result, nil
+	return result.Finish()
 }
 
 // ExportHeader returns the export column names in order. The slice is a copy,
