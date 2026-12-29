@@ -1,6 +1,7 @@
 package eztoolparser
 
 import (
+	"fmt"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 	"os"
 	"path/filepath"
@@ -1452,5 +1453,83 @@ func TestDetectWxTCmdPackageIDs(t *testing.T) {
 func TestWxTCmdPackageIDsInNoTimestampFormats(t *testing.T) {
 	if _, ok := NoTimestampFormats[ToolWxTCmdPackageIDs]; !ok {
 		t.Errorf("NoTimestampFormats missing %q", ToolWxTCmdPackageIDs)
+	}
+}
+
+// The tools table is the one definition of each format. These are the
+// mistakes an entry can make that no sample file would show.
+func TestToolsTableIsConsistent(t *testing.T) {
+	seen := map[string]bool{}
+	for _, def := range tools {
+		if def.name == "" {
+			t.Fatal("a tool has no name")
+		}
+		if seen[def.name] {
+			t.Errorf("%s is in the table twice", def.name)
+		}
+		seen[def.name] = true
+		if def.detect == nil {
+			t.Errorf("%s has no detect", def.name)
+		}
+		if len(def.timestamps) == 0 {
+			if def.mapFields != nil || len(def.extra) > 0 || len(def.mapped) > 0 || len(def.macb) > 0 {
+				t.Errorf("%s has no timestamp columns, so its other fields are never used", def.name)
+			}
+			if _, ok := NoTimestampFormats[def.name]; !ok {
+				t.Errorf("%s is missing from NoTimestampFormats", def.name)
+			}
+			continue
+		}
+		if def.mapFields == nil {
+			t.Errorf("%s has timestamp columns and no mapFields", def.name)
+		}
+		// A column belongs to one list: a timestamp column that is also an
+		// extra or mapped column would be written twice or silently dropped.
+		lists := map[string][]string{"timestamps": def.timestamps, "extra": def.extra, "mapped": def.mapped}
+		where := map[string]string{}
+		for _, list := range []string{"timestamps", "extra", "mapped"} {
+			for _, col := range lists[list] {
+				if other, dup := where[col]; dup {
+					t.Errorf("%s: column %s is in %s and in %s", def.name, col, other, list)
+				}
+				where[col] = list
+			}
+		}
+		for col := range def.macb {
+			if where[col] != "timestamps" {
+				t.Errorf("%s: MACB override for %s, which is not a timestamp column", def.name, col)
+			}
+		}
+	}
+	if len(NoTimestampFormats) != 3 {
+		t.Errorf("NoTimestampFormats has %d entries, want $Boot, $SDS and PackageIDs", len(NoTimestampFormats))
+	}
+}
+
+// A header that carries only one format's detection columns is that format,
+// and a header with every timestamp column of a format produces one event
+// per column. This runs for every entry, so a new format is covered the day
+// it is added.
+func TestEveryToolExpandsItsTimestampColumns(t *testing.T) {
+	for _, def := range tools {
+		if len(def.timestamps) == 0 {
+			continue
+		}
+		header := append([]string{}, def.timestamps...)
+		row := make([]string, len(header))
+		for i := range row {
+			row[i] = fmt.Sprintf("2024-03-%02d 10:00:00", i+1)
+		}
+		events, bad := expandRow(def.name, row, buildColIndex(header), header, timestampColumnsForTool(def.name))
+		if len(bad) != 0 || len(events) != len(def.timestamps) {
+			t.Errorf("%s: %d events and %d bad values from %d timestamp columns", def.name, len(events), len(bad), len(def.timestamps))
+			continue
+		}
+		for i, e := range events {
+			// The sourcetype is not checked: EvtxECmd takes it from a column.
+			if e.Type != def.timestamps[i] || e.Source == "" || e.Format == "" || len(e.MACB) != 4 {
+				t.Errorf("%s column %s: type %q source %q format %q MACB %q", def.name, def.timestamps[i], e.Type, e.Source, e.Format, e.MACB)
+			}
+		}
 	}
 }
