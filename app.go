@@ -1039,6 +1039,9 @@ func (a *App) ExportCSV(req QueryRequest) (string, error) {
 // exportPageSize is the LIMIT used for exports, large enough to be unlimited.
 const exportPageSize = 999999999
 
+// exportStatusEvery is how many events an export writes between status lines.
+const exportStatusEvery = 100000
+
 // isAdvancedSearch reports whether req carries a raw advanced-search clause.
 // An advanced-mode request with empty search text runs the simple path, the
 // same way the grid falls back to QueryEvents when there is no clause.
@@ -1069,33 +1072,48 @@ func (a *App) exportCSVTo(savePath string, req QueryRequest, status func(string)
 		}
 	}
 
-	status("Querying events...")
-
-	var events []*model.Event
-	var err error
-	if isAdvancedSearch(req) {
-		// SQL the user typed runs on the read-only path, as in AdvancedSearch.
-		err = a.store.ReadOnly(context.Background(), advancedExportTimeout, func(r database.Reader) error {
-			var err error
-			events, err = r.Query(sqlStr, args)
-			return err
-		})
-	} else {
-		events, err = a.store.ExecuteQuery(sqlStr, args)
-	}
-	if err != nil {
-		return "", fmt.Errorf("querying events: %w", err)
-	}
-
-	status(fmt.Sprintf("Writing %d events to CSV...", len(events)))
-
 	// Resolve import filenames once so each row can name its source file.
 	importFiles, err := a.importFileNames()
 	if err != nil {
 		return "", err
 	}
 	opts := exportOptions{FormulaSafe: a.GetFormulaSafeExport()}
-	prefixed, err := writeExportCSV(savePath, events, importFiles, opts)
+
+	status("Querying events...")
+
+	// Rows go to the file as the database returns them, so the export never
+	// holds the whole result. The file takes its name only when it is whole.
+	out, err := newExportWriter(savePath, importFiles, opts)
+	if err != nil {
+		return "", fmt.Errorf("writing CSV: %w", err)
+	}
+	defer out.Abort()
+	var writeErr error
+	write := func(e *model.Event) error {
+		if writeErr = out.Write(e); writeErr != nil {
+			return writeErr
+		}
+		if out.rows%exportStatusEvery == 0 {
+			status(fmt.Sprintf("Written %d events to CSV...", out.rows))
+		}
+		return nil
+	}
+	if isAdvancedSearch(req) {
+		// SQL the user typed runs on the read-only path, as in AdvancedSearch.
+		err = a.store.ReadOnly(context.Background(), advancedExportTimeout, func(r database.Reader) error {
+			return r.Each(sqlStr, args, write)
+		})
+	} else {
+		err = a.store.StreamQuery(context.Background(), sqlStr, args, write)
+	}
+	if writeErr != nil {
+		return "", fmt.Errorf("writing CSV: %w", writeErr)
+	}
+	if err != nil {
+		return "", fmt.Errorf("querying events: %w", err)
+	}
+	exported := out.rows
+	prefixed, err := out.Close()
 	if err != nil {
 		return "", fmt.Errorf("writing CSV: %w", err)
 	}
@@ -1110,8 +1128,8 @@ func (a *App) exportCSVTo(savePath string, req QueryRequest, status func(string)
 	case !opts.FormulaSafe:
 		safeNote = " Formula-safe export is off, so cells are written exactly as stored."
 	}
-	a.logInfo(fmt.Sprintf("Export CSV: %d events to %s (formula-safe %t, %d cells prefixed)", len(events), savePath, opts.FormulaSafe, prefixed))
-	return fmt.Sprintf("Exported %d events to %s.%s", len(events), savePath, safeNote), nil
+	a.logInfo(fmt.Sprintf("Export CSV: %d events to %s (formula-safe %t, %d cells prefixed)", exported, savePath, opts.FormulaSafe, prefixed))
+	return fmt.Sprintf("Exported %d events to %s.%s", exported, savePath, safeNote), nil
 }
 
 // buildSimpleExportQuery builds the simple-mode export query: the grid's
@@ -1595,51 +1613,30 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 		return "", fmt.Errorf("copying import records to PostgreSQL: %w", err)
 	}
 
-	// Read all events from SQLite using the same pattern as ExportCSV
+	// Copy the events a batch at a time: read from SQLite, written to
+	// PostgreSQL in one transaction.
+	total := int(sourceCount)
 	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
-		"phase": "reading", "message": fmt.Sprintf("Reading %d events from SQLite...", sourceCount), "count": 0, "total": sourceCount,
+		"phase": "inserting", "message": fmt.Sprintf("Copying %d events to PostgreSQL...", total), "count": 0, "total": total,
 	})
-
-	sqlStr, args := buildPushReadQuery()
-
-	events, err := a.store.ExecuteQuery(sqlStr, args)
-	if err != nil {
-		return "", fmt.Errorf("reading events from SQLite: %w", err)
-	}
-
-	// Examiner notes must not reach log2timeline. The read above cannot return
-	// them; this guard catches any that would, and the notes copy below handles them.
-	events, droppedNotes := evidenceOnly(events)
-	if droppedNotes > 0 {
-		a.logError(fmt.Sprintf("Push: dropped %d examiner note rows from the evidence read; notes are copied to examiner_notes separately", droppedNotes))
-	}
-
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
-		"phase": "reading", "message": fmt.Sprintf("Read %d events from SQLite", len(events)), "count": len(events), "total": sourceCount,
-	})
-
-	if len(events) == 0 {
-		return "", fmt.Errorf("query returned 0 events from SQLite (expected %d); the database may be empty or the query failed", sourceCount)
-	}
-
-	if cleared := remapImportIDs(events, importIDMap); cleared > 0 {
-		a.logError(fmt.Sprintf("Push: %d events referenced missing import records and were pushed without provenance", cleared))
-	}
-
-	// Insert into PostgreSQL
-	total := len(events)
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
-		"phase": "inserting", "message": fmt.Sprintf("Inserting %d events into PostgreSQL...", total), "count": 0, "total": total,
-	})
-
-	inserted, err := pgStore.InsertEvents(events, func(count int) {
+	pushed, err := pushEvents(a.store, pgStore, importIDMap, nil, func(count int) {
 		runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
 			"phase": "inserting", "message": fmt.Sprintf("Inserted %d of %d events into PostgreSQL...", count, total), "count": count, "total": total,
 		})
 	})
-	if err != nil {
-		return "", fmt.Errorf("inserting events into PostgreSQL (inserted %d of %d before failure): %w", inserted, total, err)
+	if pushed.DroppedNotes > 0 {
+		a.logError(fmt.Sprintf("Push: dropped %d examiner note rows from the evidence read; notes are copied to examiner_notes separately", pushed.DroppedNotes))
 	}
+	if err != nil {
+		return "", fmt.Errorf("copying events to PostgreSQL (read %d of %d before failure, none were kept): %w", pushed.Read, total, err)
+	}
+	if pushed.Read == 0 {
+		return "", fmt.Errorf("query returned 0 events from SQLite (expected %d); the database may be empty or the query failed", sourceCount)
+	}
+	if pushed.ClearedImports > 0 {
+		a.logError(fmt.Sprintf("Push: %d events referenced missing import records and were pushed without provenance", pushed.ClearedImports))
+	}
+	inserted := pushed.Inserted
 
 	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
 		"phase": "inserting", "message": fmt.Sprintf("Successfully inserted %d events into PostgreSQL", inserted), "count": inserted, "total": total,
@@ -1696,31 +1693,13 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 func buildPushReadQuery() (string, []interface{}) {
 	q := query.New(999999999) // effectively unlimited, matches ExportCSV pattern
 	q.SetDialect(query.DefaultDialect)
+	// In time order, so PostgreSQL stores the rows in the order the grid
+	// reads them: a page of the timeline is then a few neighboring disk
+	// pages instead of one per row. SQLite reads this from the datetime
+	// index a row at a time, without sorting.
 	q.OrderBy("datetime")
 	q.SetPage(1)
 	return q.Build()
-}
-
-// evidenceOnly returns the events that are evidence rows (positive IDs) and
-// the number of examiner note rows (negative IDs) it dropped. The input slice
-// is not modified. An all-evidence input comes back unchanged.
-func evidenceOnly(events []*model.Event) ([]*model.Event, int) {
-	dropped := 0
-	for _, e := range events {
-		if e.ID < 0 {
-			dropped++
-		}
-	}
-	if dropped == 0 {
-		return events, 0
-	}
-	out := make([]*model.Event, 0, len(events)-dropped)
-	for _, e := range events {
-		if e.ID >= 0 {
-			out = append(out, e)
-		}
-	}
-	return out, dropped
 }
 
 // -- Tab Settings --

@@ -866,6 +866,16 @@ func (db *SQLiteStore) ExecuteQueryContext(ctx context.Context, sqlStr string, a
 	return scanFieldsOrderEvents(rows)
 }
 
+// StreamQuery is ExecuteQueryContext with each row handed to fn as it is read.
+func (db *SQLiteStore) StreamQuery(ctx context.Context, sqlStr string, args []interface{}, fn func(*model.Event) error) error {
+	rows, err := db.conn.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return fmt.Errorf("executing query: %w", err)
+	}
+	defer rows.Close()
+	return scanFieldsOrderEach(rows, fn)
+}
+
 // ExecuteCountQuery runs a pre-built COUNT query and returns the result.
 func (db *SQLiteStore) ExecuteCountQuery(sqlStr string, args []interface{}) (int64, error) {
 	return db.ExecuteCountQueryContext(context.Background(), sqlStr, args)

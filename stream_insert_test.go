@@ -1,11 +1,15 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cdtdelta/4n6time/internal/database"
+	"github.com/cdtdelta/4n6time/internal/model"
 )
 
 func siEventStat(t *testing.T, store database.Store) int64 {
@@ -214,5 +218,140 @@ func TestStreamInsertSQLiteIndexes(t *testing.T) {
 	}
 	if viaIndex != viaTable || viaTable == 0 {
 		t.Errorf("datetime index finds %d rows, the table has %d", viaIndex, viaTable)
+	}
+}
+
+// pushEvents copies every event, with its import, across several batches,
+// and what arrives is what a whole-slice insert of the source rows stores.
+func TestPushEventsStreams(t *testing.T) {
+	for _, b := range ifBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			src := ifBackends()[0].newStore(t)
+			importID, err := src.CreateImport(model.ImportRecord{Filename: "a.csv", Format: "CSV"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := insertFixture(pushBatchSize*2 + 123)
+			for i, e := range events {
+				e.Desc = fmt.Sprintf("row %06d", i)
+				e.Notes = "n" // the fixture's NUL byte never passes the import gate
+				if i%10 != 7 {
+					e.ImportID = importID
+				}
+			}
+			if _, err := src.InsertEvents(events, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := src.InsertExaminerNote("2024-02-02 00:00:00", "a note", "", ""); err != nil {
+				t.Fatal(err)
+			}
+
+			dst := b.newStore(t)
+			idMap, err := copyImportRecords(src, dst, nil)
+			if err != nil {
+				t.Fatalf("copyImportRecords: %v", err)
+			}
+			var read, inserted []int
+			res, err := pushEvents(src, dst, idMap,
+				func(c int) { read = append(read, c) }, func(c int) { inserted = append(inserted, c) })
+			if err != nil {
+				t.Fatalf("pushEvents: %v", err)
+			}
+			if res.Inserted != len(events) || res.Read != len(events) || res.DroppedNotes != 0 || res.ClearedImports != 0 {
+				t.Errorf("result = %+v, want %d read and inserted", res, len(events))
+			}
+			if !reflect.DeepEqual(read, []int{10000}) || !reflect.DeepEqual(inserted, []int{10000}) {
+				t.Errorf("progress read %v inserted %v, want [10000] each", read, inserted)
+			}
+			want, got := insertedRows(t, src), insertedRows(t, dst)
+			if len(got) != len(want) {
+				t.Fatalf("%d rows pushed, want %d", len(got), len(want))
+			}
+			for i := range want {
+				w := want[i]
+				if w.ImportID != 0 {
+					w.ImportID = idMap[w.ImportID]
+				}
+				if !reflect.DeepEqual(got[i], w) {
+					t.Fatalf("row %d differs:\n pushed %+v\n source %+v", i, got[i], w)
+				}
+			}
+			if got := siEventStat(t, dst); got != int64(len(events)) {
+				t.Errorf("cached count = %d, want %d", got, len(events))
+			}
+		})
+	}
+}
+
+// A push that fails part-way keeps nothing on the target.
+func TestPushEventsFailureKeepsNothing(t *testing.T) {
+	src := ifBackends()[0].newStore(t)
+	events := insertFixture(pushBatchSize + 50)
+	for i, e := range events {
+		e.Datetime = fmt.Sprintf("2024-03-01 00:%02d:%02d", i/60%60, i%60)
+		if i/3600 > 0 {
+			e.Datetime = fmt.Sprintf("2024-03-01 %02d:%02d:%02d", i/3600, i/60%60, i%60)
+		}
+	}
+	events[len(events)-10].StoreNumber = 1 << 40 // fits SQLite, not PostgreSQL's INT
+	if _, err := src.InsertEvents(events, nil); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := database.CreatePostgres(mxCreatePGDatabase(t), nil)
+	if err != nil {
+		t.Fatalf("CreatePostgres: %v", err)
+	}
+	t.Cleanup(func() { dst.Close() })
+	res, err := pushEvents(src, dst, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "store_number") {
+		t.Fatalf("pushEvents = %+v, %v; want an error naming store_number", res, err)
+	}
+	if res.Inserted != 0 {
+		t.Errorf("Inserted = %d, want 0", res.Inserted)
+	}
+	if rows := insertedRows(t, dst); len(rows) != 0 {
+		t.Errorf("%d rows on the target after a failed push, want 0", len(rows))
+	}
+}
+
+// An export is written beside its target and moved into place when whole, so
+// one that fails leaves the file that was there, and no partial file.
+func TestExportWriterKeepsTheOldFileUntilDone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export.csv")
+	if err := os.WriteFile(path, []byte("old export"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newExportWriter(path, nil, exportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(&model.Event{Datetime: "2024-01-01 00:00:00", Desc: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	w.Abort()
+	if got, _ := os.ReadFile(path); string(got) != "old export" {
+		t.Errorf("after an aborted export the file holds %q", got)
+	}
+	if _, err := os.Stat(path + exportPartSuffix); !os.IsNotExist(err) {
+		t.Errorf("partial file left behind: %v", err)
+	}
+
+	w, err = newExportWriter(path, nil, exportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(&model.Event{Datetime: "2024-01-01 00:00:00", Desc: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w.Abort() // after Close: no effect
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "one") || strings.Contains(string(got), "old export") {
+		t.Errorf("after Close the file holds %q", got)
+	}
+	if _, err := os.Stat(path + exportPartSuffix); !os.IsNotExist(err) {
+		t.Errorf("partial file left behind after Close: %v", err)
 	}
 }

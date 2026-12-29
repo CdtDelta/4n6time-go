@@ -17,6 +17,8 @@ import (
 // Store.ExecuteCountQueryContext and Store.GetTimelineHistogramContext.
 type Reader interface {
 	Query(sql string, args []interface{}) ([]*model.Event, error)
+	// Each is Query with each row handed to fn as it is read.
+	Each(sql string, args []interface{}, fn func(*model.Event) error) error
 	Count(sql string, args []interface{}) (int64, error)
 	Histogram(whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error)
 }
@@ -47,6 +49,15 @@ func (r *reader) Query(sqlStr string, args []interface{}) ([]*model.Event, error
 	}
 	defer rows.Close()
 	return pgScanFieldsOrderEvents(rows)
+}
+
+func (r *reader) Each(sqlStr string, args []interface{}, fn func(*model.Event) error) error {
+	rows, err := r.q.QueryContext(r.ctx, sqlStr, args...)
+	if err != nil {
+		return fmt.Errorf("executing query: %w", err)
+	}
+	defer rows.Close()
+	return scanFieldsOrderEach(rows, fn)
 }
 
 func (r *reader) Count(sqlStr string, args []interface{}) (int64, error) {

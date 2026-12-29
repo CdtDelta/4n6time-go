@@ -48,6 +48,9 @@ func (m *mockStore) ToggleBookmark(_ int64) (int64, error)                { retu
 func (m *mockStore) ExecuteQuery(_ string, _ []interface{}) ([]*model.Event, error) {
 	return nil, nil
 }
+func (m *mockStore) StreamQuery(_ context.Context, _ string, _ []interface{}, _ func(*model.Event) error) error {
+	return nil
+}
 func (m *mockStore) ExecuteCountQuery(_ string, _ []interface{}) (int64, error) {
 	return 0, nil
 }

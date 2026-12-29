@@ -898,6 +898,16 @@ func (db *PostgresStore) ExecuteQueryContext(ctx context.Context, sqlStr string,
 	return pgScanFieldsOrderEvents(rows)
 }
 
+// StreamQuery is ExecuteQueryContext with each row handed to fn as it is read.
+func (db *PostgresStore) StreamQuery(ctx context.Context, sqlStr string, args []interface{}, fn func(*model.Event) error) error {
+	rows, err := db.conn.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return fmt.Errorf("executing query: %w", err)
+	}
+	defer rows.Close()
+	return scanFieldsOrderEach(rows, fn)
+}
+
 // ExecuteCountQuery runs a pre-built COUNT query and returns the result.
 func (db *PostgresStore) ExecuteCountQuery(sqlStr string, args []interface{}) (int64, error) {
 	return db.ExecuteCountQueryContext(context.Background(), sqlStr, args)
@@ -1071,6 +1081,20 @@ func pgScanEvents(rows *sql.Rows) ([]*model.Event, error) {
 //	import_id
 func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 	var events []*model.Event
+	err := scanFieldsOrderEach(rows, func(e *model.Event) error {
+		events = append(events, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// scanFieldsOrderEach is pgScanFieldsOrderEvents a row at a time: it calls fn
+// for each row and stops at the first error, so a result of any size can be
+// read without holding it in memory.
+func scanFieldsOrderEach(rows *sql.Rows, fn func(*model.Event) error) error {
 	for rows.Next() {
 		var (
 			id                                                int64
@@ -1094,7 +1118,7 @@ func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 			&bookmark, &importID,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("scanning event row: %w", err)
+			return fmt.Errorf("scanning event row: %w", err)
 		}
 
 		e := &model.Event{
@@ -1131,7 +1155,9 @@ func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 			Bookmark:       bookmark.Int64,
 			ImportID:       importID.Int64,
 		}
-		events = append(events, e)
+		if err := fn(e); err != nil {
+			return err
+		}
 	}
-	return events, rows.Err()
+	return rows.Err()
 }
