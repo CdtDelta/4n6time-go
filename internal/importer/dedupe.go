@@ -235,6 +235,37 @@ func markPECmdTimelineDuplicates(entries []walkEntry) {
 	}
 }
 
+// markSumECmdClientsDetailedDuplicates skips a SumECmd ClientsDetailed file
+// when the Clients output written with it is in the same directory and set
+// to import. ClientsDetailed repeats each Clients row once per day of
+// activity with the same InsertDate and LastAccess, so importing both would
+// list every client's first and last access many times over. What it adds, a
+// count per day, has a date and no time, so it makes no events of its own. A
+// ClientsDetailed file on its own imports normally.
+func markSumECmdClientsDetailedDuplicates(entries []walkEntry) {
+	outputs := make(map[string]bool)
+	for _, e := range entries {
+		if e.skipReason == "" && e.format != nil && e.label == eztoolparser.ToolSumECmdClients {
+			outputs[pecmdStem(e.path)] = true
+		}
+	}
+	if len(outputs) == 0 {
+		return
+	}
+	for i := range entries {
+		e := &entries[i]
+		if e.skipReason != "" || e.format == nil || e.label != eztoolparser.ToolSumECmdClientsDetailed {
+			continue
+		}
+		dir, name := filepath.Split(pecmdStem(e.path))
+		if j := strings.LastIndex(name, "clientsdetailed"); j >= 0 {
+			if outputs[dir+name[:j]+"clients"+name[j+len("clientsdetailed"):]] {
+				e.skipReason = SkipReasonSumECmdClientsDetailed
+			}
+		}
+	}
+}
+
 // pecmdStem is path without its extension, in lower case, so names that
 // differ only in case still pair up.
 func pecmdStem(path string) string {

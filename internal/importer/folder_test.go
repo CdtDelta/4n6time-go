@@ -475,3 +475,49 @@ func TestImportFolderRecursivePECmdTimeline(t *testing.T) {
 		t.Errorf("%d Timeline events (%v), want 2 from the file with no output beside it", timeline, err)
 	}
 }
+
+const minimalSumClientsCSV = "RoleGuid,RoleDescription,AuthenticatedUserName,TotalAccesses,InsertDate,LastAccess,IpAddress,ClientName,TenantId,SourceFile,SourceDirectory\n" +
+	"ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n"
+
+const minimalSumClientsDetailedCSV = "Date,Count,DayNumber,RoleGuid,RoleDescription,AuthenticatedUserName,TotalAccesses,InsertDate,LastAccess,IpAddress,ClientName,TenantId,SourceFile,SourceDirectory\n" +
+	"2024-01-01,1330,1,ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n" +
+	"2024-01-02,1214,2,ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n"
+
+// SumECmd's ClientsDetailed repeats every Clients row once per day. Folder
+// import takes Clients and skips ClientsDetailed, but imports a
+// ClientsDetailed that has no Clients beside it.
+func TestImportFolderRecursiveSumECmdClientsDetailed(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pair/20261229171916_SumECmd_DETAIL_Clients_Output.csv", minimalSumClientsCSV)
+	write("pair/20261229171916_SumECmd_DETAIL_ClientsDetailed_Output.csv", minimalSumClientsDetailedCSV)
+	write("alone/20260101000000_SumECmd_DETAIL_ClientsDetailed_Output.csv", minimalSumClientsDetailedCSV)
+
+	store := openTestStore(t)
+	summary, err := ImportFolderRecursive(root, store, "", nil, nil)
+	if err != nil {
+		t.Fatalf("ImportFolderRecursive: %v", err)
+	}
+	var skipped []string
+	for _, s := range summary.SkippedFiles {
+		skipped = append(skipped, filepath.ToSlash(s.RelativePath)+": "+s.Reason)
+	}
+	want := []string{"pair/20261229171916_SumECmd_DETAIL_ClientsDetailed_Output.csv: " + SkipReasonSumECmdClientsDetailed}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped = %v, want %v", skipped, want)
+	}
+	// 2 from Clients, 4 from the two rows of the ClientsDetailed found alone.
+	n, err := store.CountEvents("sourcetype = 'SUM Client Access'", nil)
+	if err != nil || n != 6 {
+		t.Errorf("%d SUM client events (%v), want 6", n, err)
+	}
+}

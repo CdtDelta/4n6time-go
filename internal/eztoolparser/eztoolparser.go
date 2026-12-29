@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
 	"github.com/cdtdelta/4n6time/internal/parsekit"
@@ -37,6 +39,15 @@ const (
 	ToolMFTECmdJ                     = "MFTECmd $J"
 	ToolMFTECmdBoot                  = "MFTECmd $Boot"
 	ToolMFTECmdSDS                   = "MFTECmd $SDS"
+	ToolMFTECmdI30                   = "MFTECmd $I30"
+	ToolSumECmdClients               = "SumECmd Clients"
+	ToolSumECmdClientsDetailed       = "SumECmd ClientsDetailed"
+	ToolSumECmdDnsInfo               = "SumECmd DnsInfo"
+	ToolSumECmdRoleAccesses          = "SumECmd RoleAccesses"
+	ToolSumECmdSystemIdentInfo       = "SumECmd SystemIdentInfo"
+	ToolSumECmdRoleInfos             = "SumECmd RoleInfos"
+	ToolSumECmdChainedDbInfo         = "SumECmd ChainedDbInfo"
+	ToolRecentFileCacheParser        = "RecentFileCacheParser"
 	ToolSBECmd                       = "SBECmd"
 	ToolRBCmd                        = "RBCmd"
 	ToolAppCompatCacheParser         = "AppCompatCacheParser"
@@ -296,6 +307,43 @@ func normalizeDatetime(dt string) (string, timeparse.Kind) {
 	return timeparse.Normalize(dt)
 }
 
+// normalizeForTool is normalizeDatetime, unless the tool's table entry reads
+// that column its own way.
+func normalizeForTool(tool, col, value string) (string, timeparse.Kind) {
+	if t := toolByName[tool]; t != nil {
+		if parse := t.parse[col]; parse != nil {
+			return parse(value)
+		}
+	}
+	return normalizeDatetime(value)
+}
+
+// wmiLayout is the date and time part of a WMI (CIM_DATETIME) value.
+const wmiLayout = "20060102150405.000000"
+
+// normalizeWMIDatetime converts a WMI timestamp, yyyymmddHHMMSS.ffffff
+// followed by a signed UTC offset in minutes (20230924064606.405328-420), to
+// the stored UTC form. The offset is applied: the value is local time.
+func normalizeWMIDatetime(dt string) (string, timeparse.Kind) {
+	dt = strings.TrimSpace(dt)
+	n := len(wmiLayout)
+	if len(dt) != n+4 || (dt[n] != '+' && dt[n] != '-') {
+		return "", timeparse.Invalid
+	}
+	t, err := time.Parse(wmiLayout, dt[:n])
+	if err != nil {
+		return "", timeparse.Invalid
+	}
+	minutes, err := strconv.Atoi(dt[n+1:])
+	if err != nil || minutes > 24*60 {
+		return "", timeparse.Invalid
+	}
+	if dt[n] == '-' {
+		minutes = -minutes
+	}
+	return timeparse.Format(t.Add(-time.Duration(minutes) * time.Minute)), timeparse.Valid
+}
+
 // isEmptyTimestamp returns true if the timestamp value should be skipped.
 func isEmptyTimestamp(val string) bool {
 	val = strings.TrimSpace(strings.TrimRight(val, "\r"))
@@ -323,7 +371,7 @@ func expandRow(tool string, row []string, colIndex map[string]int, header []stri
 		if isEmptyTimestamp(rawTS) {
 			continue
 		}
-		dt, kind := normalizeDatetime(rawTS)
+		dt, kind := normalizeForTool(tool, tsCol, rawTS)
 		if kind == timeparse.Invalid {
 			bad = append(bad, badTimestamp{column: tsCol, value: rawTS})
 		}
@@ -545,6 +593,68 @@ func mapMFTECmdMFT(e *model.Event, row []string, colIndex map[string]int) {
 	e.Desc = firstNonEmpty(row, colIndex, "FileName", "Name")
 	e.Filename = colVal(row, colIndex, "ParentPath")
 	e.Format = "eztool_mftecmd"
+}
+
+func mapMFTECmdI30(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "FileSystem"
+	e.SourceType = "MFT Index"
+	e.Desc = colVal(row, colIndex, "FileName")
+	e.Filename = colVal(row, colIndex, "ParentPath")
+	if strings.EqualFold(colVal(row, colIndex, "FromSlack"), "true") {
+		e.Notes = "Recovered from index slack space"
+	}
+	e.Format = "eztool_mftecmd"
+}
+
+// mapSumECmdClients maps a row of either Clients output: one client (an
+// account at an address) using one server role.
+func mapSumECmdClients(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM Client Access"
+	e.User = colVal(row, colIndex, "AuthenticatedUserName")
+	e.Host = colVal(row, colIndex, "ClientName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "AuthenticatedUserName", "IpAddress")
+	e.Notes = colVal(row, colIndex, "RoleDescription")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdDnsInfo(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM DNS"
+	e.Host = colVal(row, colIndex, "HostName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "HostName", "Address")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdRoleAccesses(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM Role Access"
+	e.Desc = colVal(row, colIndex, "RoleDescription")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdSystemIdentInfo(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM System Identity"
+	e.Host = colVal(row, colIndex, "SystemDnsHostName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "SystemDnsHostName", "SystemDomainName")
+	e.Notes = joinNonEmpty(row, colIndex, " ", "SystemManufacturer", "SystemProductName")
+	e.Format = "eztool_sumecmd"
+}
+
+// mapRecentFileCacheParser maps one program path of RecentFileCache.bcf. The
+// cache stores no time per program: the event's time is the cache file's own
+// last write, which the note says so it is not read as a run time.
+func mapRecentFileCacheParser(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "RecentFileCache"
+	e.SourceType = "RecentFileCache Entry"
+	e.Desc = colVal(row, colIndex, "Filename")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Notes = "Time is when RecentFileCache.bcf was last written, not when this program ran"
+	e.Format = "eztool_recentfilecacheparser"
 }
 
 func mapMFTECmdJ(e *model.Event, row []string, colIndex map[string]int) {

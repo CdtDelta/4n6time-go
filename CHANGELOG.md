@@ -4,12 +4,20 @@ All notable changes to 4n6time-go are documented in this file.
 
 ## v0.23.0 (2026-12-29)
 
-Imports, exports and Push no longer hold a whole timeline in memory, and PECmd's Timeline file is recognized. Nothing stored changes; no reimport is needed.
+Imports, exports and Push no longer hold a whole timeline in memory, and four more EZ Tools outputs import: PECmd's Timeline file, MFTECmd $I30, SumECmd and RecentFileCacheParser. Nothing stored changes; no reimport is needed.
 
 ### Added
 
 - **PECmd Timeline files import.** PECmd writes `..._PECmd_Output_Timeline.csv` beside its output, one row per program run with the executable's full path. It is now a recognized EZ Tools format ("PECmd Timeline"). Its events are Prefetch events of type `RunTime`.
 - **Folder import skips a PECmd Timeline file when its PECmd output is beside it.** Every row of the Timeline repeats a `LastRun` or `PreviousRun` time of that output, so taking both would list each run twice. The file is listed under skipped files with the reason. A Timeline file with no output beside it, or imported by itself, is imported.
+
+- **MFTECmd $I30 files import.** Directory index entries, slack included, as "MFTECmd $I30": up to four events per entry (`CreatedOn`, `ContentModifiedOn`, `RecordModifiedOn`, `LastAccessedOn`) with sourcetype `MFT Index`. An entry recovered from slack says so in its notes.
+- **SumECmd files import** (User Access Logging on Windows Server), source `SUM`. Clients and ClientsDetailed give each client's `InsertDate` and `LastAccess` with the account in the user column and the address in the description; DnsInfo gives `LastSeen`; RoleAccesses gives `FirstSeen` and `LastSeen`; SystemIdentInfo gives `CreationTime` and `OsLastBootUpTime`. RoleInfos and ChainedDbInfo are recognized and skipped: they have no timestamps.
+  - `OsLastBootUpTime` is written as local time with an offset in minutes (`20230924064606.405328-420`). It is converted to UTC like every other time.
+  - ClientsDetailed's `Date` column has no time, so it makes no event; the date and its count are kept in the extra field.
+  - Clients lists a client once per database it was found in (`Current.mdb` and the year's database), so the same first and last access can appear once per database. The database is in the filename column.
+- **Folder import skips SumECmd ClientsDetailed when Clients is beside it.** ClientsDetailed repeats every Clients row once per day of activity with the same two times. On its own it imports.
+- **RecentFileCacheParser files import.** `RecentFileCache.bcf` (Windows 7) stores program paths and no time for any of them. Each program is one event at the time the cache file was last written, which is the latest it can have been added and not when it ran; the notes of each event say so. The cache file's created and accessed times are in the extra field.
 
 ### Changed
 
@@ -20,7 +28,7 @@ Imports, exports and Push no longer hold a whole timeline in memory, and PECmd's
 
 ### Internal
 
-- All seven parsers share one kit (`internal/parsekit`) and return one result type. Each EZ Tools format is one table entry (`internal/eztoolparser/tools.go`).
+- All seven parsers share one kit (`internal/parsekit`) and return one result type. Each EZ Tools format is one table entry (`internal/eztoolparser/tools.go`), which can now name its own layout for a timestamp column.
 
 ## v0.22.1 (2026-12-28)
 

@@ -1444,9 +1444,14 @@ func TestToolsTableIsConsistent(t *testing.T) {
 				t.Errorf("%s: MACB override for %s, which is not a timestamp column", def.name, col)
 			}
 		}
+		for col := range def.parse {
+			if where[col] != "timestamps" {
+				t.Errorf("%s: own layout for %s, which is not a timestamp column", def.name, col)
+			}
+		}
 	}
-	if len(NoTimestampFormats) != 3 {
-		t.Errorf("NoTimestampFormats has %d entries, want $Boot, $SDS and PackageIDs", len(NoTimestampFormats))
+	if len(NoTimestampFormats) != 5 {
+		t.Errorf("NoTimestampFormats has %d entries, want $Boot, $SDS, PackageIDs, RoleInfos and ChainedDbInfo", len(NoTimestampFormats))
 	}
 }
 
@@ -1463,6 +1468,10 @@ func TestEveryToolExpandsItsTimestampColumns(t *testing.T) {
 		row := make([]string, len(header))
 		for i := range row {
 			row[i] = fmt.Sprintf("2024-03-%02d 10:00:00", i+1)
+			if def.parse[header[i]] != nil {
+				// The one own layout so far is WMI's.
+				row[i] = fmt.Sprintf("202403%02d100000.000000+000", i+1)
+			}
 		}
 		events, bad := expandRow(def.name, row, buildColIndex(header), header, timestampColumnsForTool(def.name))
 		if len(bad) != 0 || len(events) != len(def.timestamps) {
