@@ -15,6 +15,7 @@ import (
 const (
 	ToolEvtxECmd                     = "EvtxECmd"
 	ToolPECmd                        = "PECmd"
+	ToolPECmdTimeline                = "PECmd Timeline"
 	ToolLECmd                        = "LECmd"
 	ToolJLECmdAutomatic              = "JLECmd Automatic"
 	ToolJLECmdCustom                 = "JLECmd Custom"
@@ -432,6 +433,15 @@ func mapPECmd(e *model.Event, row []string, colIndex map[string]int) {
 	e.SourceType = "Prefetch"
 	e.Desc = colVal(row, colIndex, "ExecutableName")
 	e.Filename = colVal(row, colIndex, "SourceFilename")
+	e.Format = "eztool_pecmd"
+}
+
+// mapPECmdTimeline maps PECmd's Timeline file: one row per run, with the
+// executable's full path. It has no column for the prefetch file itself.
+func mapPECmdTimeline(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "PF"
+	e.SourceType = "Prefetch"
+	e.Desc = colVal(row, colIndex, "ExecutableName")
 	e.Format = "eztool_pecmd"
 }
 

@@ -1477,3 +1477,51 @@ func TestEveryToolExpandsItsTimestampColumns(t *testing.T) {
 		}
 	}
 }
+
+// --- PECmd Timeline ---
+
+const pecmdTimelineCSV = "RunTime,ExecutableName\n" +
+	"2026-02-21 12:11:16,\\VOLUME{01d8aaf2f5119fed-d0f51bf2}\\PROGRAM FILES\\APP\\APP.EXE\n" +
+	"2026-02-19 19:30:33,\\VOLUME{01d8aaf2f5119fed-d0f51bf2}\\WINDOWS\\SYSTEM32\\CMD.EXE\n" +
+	"32/13/2026 99:00,\\VOLUME{01d8aaf2f5119fed-d0f51bf2}\\WINDOWS\\SYSTEM32\\BAD.EXE\n"
+
+func TestPECmdTimeline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "20260320204231_PECmd_Output_Timeline.csv")
+	if err := os.WriteFile(path, []byte(pecmdTimelineCSV), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := DetectTool(path)
+	if err != nil || tool != ToolPECmdTimeline {
+		t.Fatalf("DetectTool = %q, %v; want %q", tool, err, ToolPECmdTimeline)
+	}
+	res, err := ReadEvents(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Label != ToolPECmdTimeline || res.Count != 2 || res.Excluded != 1 || res.UnparseableTimestamps != 1 {
+		t.Fatalf("result = %q, %d events, %d excluded, %d unparseable; want 2, 1 and 1",
+			res.Label, res.Count, res.Excluded, res.UnparseableTimestamps)
+	}
+	e := res.Events[0]
+	if e.Datetime != "2026-02-21 12:11:16" || e.Source != "PF" || e.SourceType != "Prefetch" ||
+		e.Type != "RunTime" || e.Format != "eztool_pecmd" || e.Timezone != "UTC" ||
+		e.Desc != `\VOLUME{01d8aaf2f5119fed-d0f51bf2}\PROGRAM FILES\APP\APP.EXE` || e.Extra != "" {
+		t.Errorf("event = %+v", *e)
+	}
+	// A run is shown the same way whichever PECmd file it came from.
+	if want := macbForTool(ToolPECmd, "LastRun"); e.MACB != want {
+		t.Errorf("MACB = %q, want %q as for LastRun", e.MACB, want)
+	}
+}
+
+// A two-column header is the whole signature: a wider file that happens to
+// hold both columns is something else.
+func TestPECmdTimelineNeedsExactHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "other.csv")
+	if err := os.WriteFile(path, []byte("RunTime,ExecutableName,Other\n2026-02-21 12:11:16,a,b\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if tool, err := DetectTool(path); err != nil || tool != "" {
+		t.Errorf("DetectTool = %q, %v; want unrecognized", tool, err)
+	}
+}

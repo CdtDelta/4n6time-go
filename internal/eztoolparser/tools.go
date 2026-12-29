@@ -70,6 +70,19 @@ var tools = []*toolDef{
 			"Directories", "FilesLoaded"},
 		mapped: []string{"ExecutableName", "SourceFilename"},
 	},
+	// PECmd's second file, *_Timeline.csv: every run time of the main
+	// output as one row each. Its two columns are the whole header.
+	{
+		name: ToolPECmdTimeline,
+		detect: func(has map[string]bool, _ string) bool {
+			return len(has) == 2 && has["RunTime"] && has["ExecutableName"]
+		},
+		timestamps: []string{"RunTime"},
+		// The same notation the main output's LastRun gets.
+		macb:      map[string]string{"RunTime": deriveMACB("LastRun")},
+		mapFields: mapPECmdTimeline,
+		mapped:    []string{"ExecutableName"},
+	},
 	// JLECmd comes before LECmd: its CSVs also hold the LECmd signature
 	// columns.
 	{
