@@ -45,16 +45,6 @@ const (
 	ToolWxTCmdPackageIDs             = "WxTCmd PackageIDs"
 )
 
-// NoTimestampFormats contains tool names for recognized formats that have no
-// timestamp columns and therefore produce no timeline events. Files matching
-// these formats are skipped with an explanatory message rather than treated
-// as unknown.
-var NoTimestampFormats = map[string]struct{}{
-	ToolMFTECmdBoot:      {},
-	ToolMFTECmdSDS:       {},
-	ToolWxTCmdPackageIDs: {},
-}
-
 // ReadResult contains the outcome of an EZ Tool CSV import operation.
 type ReadResult struct {
 	Events   []*model.Event
@@ -298,224 +288,38 @@ func colVal(row []string, colIndex map[string]int, col string) string {
 	return strings.TrimSpace(strings.TrimRight(row[i], "\r"))
 }
 
-// detectTool identifies the EZ Tool type from CSV header columns.
-// path is used only when two formats share an identical header and the filename
-// is the only reliable discriminant (AssociatedFileEntries vs UnassociatedFileEntries).
+// detectTool identifies the EZ Tool type from CSV header columns: the first
+// entry of tools whose detect matches. path is used only when two formats
+// share an identical header and the filename is the only reliable
+// discriminant (AssociatedFileEntries vs UnassociatedFileEntries).
 func detectTool(header []string, path string) string {
 	has := make(map[string]bool, len(header))
 	for _, col := range header {
 		has[col] = true
 	}
-
-	// EvtxECmd
-	if has["RecordNumber"] && has["EventRecordId"] && has["TimeCreated"] && has["Channel"] {
-		return ToolEvtxECmd
-	}
-
-	// PECmd
-	if has["ExecutableName"] && has["Hash"] && has["RunCount"] && has["LastRun"] {
-		return ToolPECmd
-	}
-
-	// JLECmd Automatic vs Custom (must be checked before LECmd, since JLECmd
-	// CSVs also contain the LECmd signature columns)
-	if has["AppId"] && has["AppIdDescription"] {
-		if has["DestListVersion"] && has["EntryNumber"] && has["InteractionCount"] {
-			return ToolJLECmdAutomatic
-		}
-		if has["EntryName"] && has["TargetCreated"] && !has["DestListVersion"] {
-			return ToolJLECmdCustom
+	for _, t := range tools {
+		if t.detect(has, path) {
+			return t.name
 		}
 	}
-
-	// LECmd
-	if has["SourceFile"] && has["TargetCreated"] && has["TargetModified"] && has["LocalPath"] && has["DriveType"] {
-		return ToolLECmd
-	}
-
-	// AmcacheParser subtypes
-	if has["InstallDateArpLastModified"] {
-		return ToolAmcacheProgramEntries
-	}
-	if has["ApplicationName"] && has["ProgramId"] && has["SHA1"] && has["FileKeyLastWriteTimestamp"] {
-		lower := strings.ToLower(filepath.Base(path))
-		if !strings.Contains(lower, "unassociated") && strings.Contains(lower, "associatedfile") {
-			return ToolAmcacheAssociatedFileEntries
-		}
-		return ToolAmcacheUnassociatedFiles
-	}
-	if has["KeyName"] && has["KeyLastWriteTimestamp"] {
-		if has["LnkName"] {
-			return ToolAmcacheShortCuts
-		}
-		if has["DriverTimeStamp"] {
-			return ToolAmcacheDriveBinaries
-		}
-		if has["BusReportedDescription"] {
-			return ToolAmcacheDevicePnps
-		}
-		if has["Hwids"] {
-			return ToolAmcacheDriverPackages
-		}
-		if has["DiscoveryMethod"] {
-			return ToolAmcacheDeviceContainers
-		}
-	}
-
-	// SrumECmd (all types share base columns)
-	if has["Id"] && has["Timestamp"] && has["ExeInfo"] && has["SidType"] {
-		if has["DurationMs"] && has["EndTime"] {
-			return ToolSrumECmdAppTimeline
-		}
-		if has["ChargeLevel"] && has["DesignedCapacity"] {
-			return ToolSrumECmdEnergyUsage
-		}
-		if has["ConnectedTime"] && has["ConnectStartTime"] && has["InterfaceLuid"] {
-			return ToolSrumECmdNetworkConnections
-		}
-		if has["BytesReceived"] && has["BytesSent"] {
-			return ToolSrumECmdNetworkUsages
-		}
-		if has["NotificationType"] && has["PayloadSize"] {
-			return ToolSrumECmdPushNotifications
-		}
-		if has["BackgroundBytesRead"] {
-			return ToolSrumECmdAppResourceUseInfo
-		}
-		if has["Flags"] && has["Duration"] && has["StartTime"] && !has["ChargeLevel"] {
-			return ToolSrumECmdVfuprov
-		}
-	}
-
-	// MFTECmd $Boot (volume boot record; no timestamp columns)
-	if has["EntryPoint"] && has["Signature"] && has["BytesPerSector"] && has["SectorsPerCluster"] {
-		return ToolMFTECmdBoot
-	}
-
-	// MFTECmd $SDS (NTFS security descriptor stream; no timestamp columns)
-	if has["Hash"] && has["OwnerSid"] && has["GroupSid"] && has["SaclAceCount"] {
-		return ToolMFTECmdSDS
-	}
-
-	// MFTECmd $J (USN journal; UpdateTimestamp is the unique discriminant)
-	if has["UpdateTimestamp"] && has["UpdateReasons"] {
-		return ToolMFTECmdJ
-	}
-
-	// MFTECmd $MFT
-	if has["EntryNumber"] && has["SequenceNumber"] && has["ParentEntryNumber"] && !has["UpdateTimestamp"] {
-		return ToolMFTECmdMFT
-	}
-
-	// SBECmd
-	if has["BagPath"] && has["AbsolutePath"] && has["ShellType"] && has["FirstInteracted"] {
-		return ToolSBECmd
-	}
-
-	// RBCmd ($Recycle.Bin)
-	if has["SourceName"] && has["FileType"] && has["FileName"] && has["FileSize"] && has["DeletedOn"] {
-		return ToolRBCmd
-	}
-
-	// AppCompatCacheParser (ShimCache)
-	if has["ControlSet"] && has["CacheEntryPosition"] && has["Path"] && has["LastModifiedTimeUTC"] && has["Executed"] && has["Duplicate"] {
-		return ToolAppCompatCacheParser
-	}
-
-	// WxTCmd Activity (Windows 10 Timeline)
-	if has["ActivityTypeOrg"] && has["ActivityType"] && has["Executable"] && has["StartTime"] && has["ETag"] {
-		return ToolWxTCmdActivity
-	}
-
-	// WxTCmd PackageIDs (lookup table; no forensic timestamps)
-	if has["Platform"] && has["AdditionalInformation"] && has["Expires"] && !has["PackageIdHash"] {
-		return ToolWxTCmdPackageIDs
-	}
-
 	return ""
 }
 
 // timestampColumnsForTool returns the list of timestamp column names to expand for a tool.
 func timestampColumnsForTool(tool string) []string {
-	switch tool {
-	case ToolEvtxECmd:
-		return []string{"TimeCreated"}
-	case ToolPECmd:
-		return []string{"LastRun", "PreviousRun0", "PreviousRun1", "PreviousRun2", "PreviousRun3",
-			"PreviousRun4", "PreviousRun5", "PreviousRun6",
-			"SourceCreated", "SourceModified", "SourceAccessed",
-			"Volume0Created", "Volume1Created"}
-	case ToolLECmd:
-		return []string{"TargetCreated", "TargetModified", "TargetAccessed",
-			"SourceCreated", "SourceModified", "SourceAccessed", "TrackerCreatedOn"}
-	case ToolJLECmdAutomatic:
-		return []string{"CreationTime", "LastModified", "TargetCreated", "TargetModified",
-			"TargetAccessed", "SourceCreated", "SourceModified", "SourceAccessed", "TrackerCreatedOn"}
-	case ToolJLECmdCustom:
-		return []string{"TargetCreated", "TargetModified", "TargetAccessed",
-			"SourceCreated", "SourceModified", "SourceAccessed", "TrackerCreatedOn"}
-	case ToolAmcacheUnassociatedFiles, ToolAmcacheAssociatedFileEntries:
-		return []string{"FileKeyLastWriteTimestamp", "LinkDate"}
-	case ToolAmcacheProgramEntries:
-		return []string{"KeyLastWriteTimestamp", "InstallDate", "InstallDateArpLastModified",
-			"InstallDateMsi", "InstallDateFromLinkFile"}
-	case ToolAmcacheDeviceContainers:
-		return []string{"KeyLastWriteTimestamp"}
-	case ToolAmcacheDevicePnps:
-		// DriverVerDate is a date with no time (06-21-2006), so it is not a
-		// timestamp column: an event at a made-up midnight would mislead. It
-		// is kept in the extra field.
-		return []string{"KeyLastWriteTimestamp"}
-	case ToolAmcacheDriveBinaries:
-		return []string{"KeyLastWriteTimestamp", "DriverTimeStamp", "DriverLastWriteTime"}
-	case ToolAmcacheDriverPackages:
-		return []string{"KeyLastWriteTimestamp", "Date"}
-	case ToolAmcacheShortCuts:
-		return []string{"KeyLastWriteTimestamp"}
-	case ToolSrumECmdAppTimeline:
-		return []string{"Timestamp", "ExeTimestamp", "EndTime"}
-	case ToolSrumECmdEnergyUsage:
-		return []string{"Timestamp", "ExeTimestamp", "EventTimestamp"}
-	case ToolSrumECmdNetworkConnections:
-		return []string{"Timestamp", "ExeTimestamp", "ConnectStartTime"}
-	case ToolSrumECmdNetworkUsages:
-		return []string{"Timestamp", "ExeTimestamp"}
-	case ToolSrumECmdPushNotifications:
-		return []string{"Timestamp", "ExeTimestamp"}
-	case ToolSrumECmdVfuprov:
-		return []string{"Timestamp", "ExeTimestamp", "StartTime", "EndTime"}
-	case ToolSrumECmdAppResourceUseInfo:
-		return []string{"Timestamp", "ExeTimestamp"}
-	case ToolRBCmd:
-		return []string{"DeletedOn"}
-	case ToolAppCompatCacheParser:
-		return []string{"LastModifiedTimeUTC"}
-	case ToolWxTCmdActivity:
-		return []string{"StartTime", "EndTime", "LastModifiedTime",
-			"LastModifiedOnClient", "OriginalLastModifiedOnClient"}
-	case ToolMFTECmdMFT:
-		return []string{"Created0x10", "LastModified0x10", "LastRecordChange0x10", "LastAccess0x10",
-			"Created0x30", "LastModified0x30", "LastRecordChange0x30", "LastAccess0x30"}
-	case ToolMFTECmdJ:
-		return []string{"UpdateTimestamp"}
-	case ToolSBECmd:
-		return []string{"CreatedOn", "ModifiedOn", "AccessedOn", "LastWriteTime",
-			"FirstInteracted", "LastInteracted"}
+	if t := toolByName[tool]; t != nil {
+		return t.timestamps
 	}
 	return nil
 }
 
 // macbForTool returns the MACB string for the given tool and timestamp column.
 // Most tools use the generic deriveMACB derivation. Tools with format-specific
-// conventions (e.g. WxTCmd) override per column.
+// conventions (e.g. WxTCmd) override per column in their table entry.
 func macbForTool(tool, colName string) string {
-	switch tool {
-	case ToolWxTCmdActivity:
-		switch colName {
-		case "StartTime", "EndTime":
-			return "M..."
-		case "LastModifiedTime", "LastModifiedOnClient", "OriginalLastModifiedOnClient":
-			return ".AB."
+	if t := toolByName[tool]; t != nil {
+		if macb, ok := t.macb[colName]; ok {
+			return macb
 		}
 	}
 	return deriveMACB(colName)
@@ -671,58 +475,8 @@ func (r *ReadResult) addUnparseable(rowNum int, bad []badTimestamp) {
 // mapFieldsForTool maps CSV columns to Event struct fields based on the detected tool.
 func mapFieldsForTool(tool string, row []string, colIndex map[string]int, header []string, tsCol string, tsColumns []string) *model.Event {
 	e := &model.Event{}
-
-	switch tool {
-	case ToolEvtxECmd:
-		mapEvtxECmd(e, row, colIndex)
-	case ToolPECmd:
-		mapPECmd(e, row, colIndex)
-	case ToolLECmd:
-		mapLECmd(e, row, colIndex)
-	case ToolJLECmdAutomatic:
-		mapJLECmdAutomatic(e, row, colIndex)
-	case ToolJLECmdCustom:
-		mapJLECmdCustom(e, row, colIndex)
-	case ToolAmcacheUnassociatedFiles, ToolAmcacheAssociatedFileEntries:
-		mapAmcacheUnassociatedFiles(e, row, colIndex)
-	case ToolAmcacheProgramEntries:
-		mapAmcacheProgramEntries(e, row, colIndex)
-	case ToolAmcacheDeviceContainers:
-		mapAmcacheDeviceContainers(e, row, colIndex)
-	case ToolAmcacheDevicePnps:
-		mapAmcacheDevicePnps(e, row, colIndex)
-	case ToolAmcacheDriveBinaries:
-		mapAmcacheDriveBinaries(e, row, colIndex)
-	case ToolAmcacheDriverPackages:
-		mapAmcacheDriverPackages(e, row, colIndex)
-	case ToolAmcacheShortCuts:
-		mapAmcacheShortCuts(e, row, colIndex)
-	case ToolSrumECmdAppTimeline:
-		mapSrumBase(e, row, colIndex, "SRUM App Timeline")
-	case ToolSrumECmdEnergyUsage:
-		mapSrumBase(e, row, colIndex, "SRUM Energy Usage")
-	case ToolSrumECmdNetworkConnections:
-		mapSrumBase(e, row, colIndex, "SRUM Network Connection")
-	case ToolSrumECmdNetworkUsages:
-		mapSrumBase(e, row, colIndex, "SRUM Network Usage")
-	case ToolSrumECmdPushNotifications:
-		mapSrumBase(e, row, colIndex, "SRUM Push Notification")
-	case ToolSrumECmdVfuprov:
-		mapSrumBase(e, row, colIndex, "SRUM VFU Provider")
-	case ToolSrumECmdAppResourceUseInfo:
-		mapSrumBase(e, row, colIndex, "SRUM App Resource Use")
-	case ToolRBCmd:
-		mapRBCmd(e, row, colIndex)
-	case ToolAppCompatCacheParser:
-		mapAppCompatCacheParser(e, row, colIndex)
-	case ToolWxTCmdActivity:
-		mapWxTCmdActivity(e, row, colIndex)
-	case ToolMFTECmdMFT:
-		mapMFTECmdMFT(e, row, colIndex)
-	case ToolMFTECmdJ:
-		mapMFTECmdJ(e, row, colIndex)
-	case ToolSBECmd:
-		mapSBECmd(e, row, colIndex)
+	if t := toolByName[tool]; t != nil && t.mapFields != nil {
+		t.mapFields(e, row, colIndex)
 	}
 
 	// Build extra from tool-specific extra fields + remaining unmapped columns
@@ -937,124 +691,17 @@ func mapWxTCmdActivity(e *model.Event, row []string, colIndex map[string]int) {
 
 // extraColumnsForTool returns the tool-specific columns that should be included in extra.
 func extraColumnsForTool(tool string) []string {
-	switch tool {
-	case ToolPECmd:
-		return []string{"Hash", "RunCount", "Size", "Version", "Volume0Name", "Volume0Serial",
-			"Directories", "FilesLoaded"}
-	case ToolLECmd:
-		return []string{"FileSize", "DriveType", "VolumeSerialNumber", "VolumeLabel",
-			"MachineID", "MachineMACAddress", "MACVendor", "Arguments", "WorkingDirectory"}
-	case ToolJLECmdAutomatic:
-		return []string{"AppId", "EntryNumber", "InteractionCount", "PinStatus",
-			"Hostname", "MacAddress", "MachineID", "MachineMACAddress", "Arguments"}
-	case ToolJLECmdCustom:
-		return []string{"AppId", "EntryName", "MachineID", "MachineMACAddress", "Arguments"}
-	case ToolAmcacheUnassociatedFiles, ToolAmcacheAssociatedFileEntries:
-		return []string{"SHA1", "ApplicationName", "ProgramId", "Size", "Version",
-			"ProductVersion", "ProductName", "BinaryType", "Language", "Description", "FileExtension"}
-	case ToolAmcacheProgramEntries:
-		return []string{"ProgramId", "Language", "Source", "RootDirPath", "UninstallString"}
-	case ToolAmcacheDeviceContainers:
-		return []string{"Categories", "PrimaryCategory", "State", "IsActive", "IsConnected",
-			"IsPaired", "IsNetworked", "IsMachineContainer"}
-	case ToolAmcacheDevicePnps:
-		return []string{"ClassGuid", "Compid", "ContainerId", "DriverId", "DriverPackageStrongName",
-			"Enumerator", "HWID", "Inf", "InstallState", "MatchingId", "Model", "Provider",
-			"Service", "Stackid", "ProblemCode", "DriverVerDate"}
-	case ToolAmcacheDriveBinaries:
-		return []string{"DriverInBox", "DriverIsKernelMode", "DriverSigned", "DriverCheckSum",
-			"DriverId", "DriverPackageStrongName", "DriverType", "ImageSize", "Inf", "Service",
-			"WdfVersion"}
-	case ToolAmcacheDriverPackages:
-		return []string{"DriverInBox", "Hwids", "SubmissionId", "SYSFILE"}
-	case ToolAmcacheShortCuts:
-		return nil
-	case ToolRBCmd:
-		return []string{"FileSize"}
-	case ToolAppCompatCacheParser:
-		return []string{"Executed", "Duplicate"}
-	case ToolWxTCmdActivity:
-		return []string{"Duration", "IsLocalOnly", "CreatedInCloud", "ETag"}
-	case ToolMFTECmdMFT:
-		return []string{"SequenceNumber", "InUse", "FileSize", "Extension", "IsDirectory",
-			"HasAds", "IsAds", "Copied", "SiFlags", "NameType", "ReferenceCount",
-			"SecurityId", "UpdateSequenceNumber", "ZoneIdContents"}
-	case ToolMFTECmdJ:
-		return []string{"UpdateReasons", "EntryNumber", "SequenceNumber",
-			"ParentEntryNumber", "ParentSequenceNumber"}
-	case ToolSBECmd:
-		return []string{"BagPath", "ShellType", "Value", "Slot", "NodeSlot", "MRUPosition",
-			"MFTEntry", "MFTSequenceNumber", "HasExplored", "Miscellaneous"}
+	if t := toolByName[tool]; t != nil {
+		return t.extra
 	}
-
-	// SRUM subtypes
-	switch tool {
-	case ToolSrumECmdAppTimeline:
-		return []string{"DurationMs"}
-	case ToolSrumECmdEnergyUsage:
-		return []string{"ChargeLevel", "DesignedCapacity", "FullChargedCapacity"}
-	case ToolSrumECmdNetworkConnections:
-		return []string{"ConnectedTime", "InterfaceType", "ProfileName"}
-	case ToolSrumECmdNetworkUsages:
-		return []string{"BytesReceived", "BytesSent", "InterfaceType", "ProfileName"}
-	case ToolSrumECmdPushNotifications:
-		return []string{"NetworkType", "NotificationType", "PayloadSize"}
-	case ToolSrumECmdVfuprov:
-		return []string{"Flags", "Duration"}
-	case ToolSrumECmdAppResourceUseInfo:
-		return []string{"BackgroundBytesRead", "BackgroundBytesWritten", "ForegroundBytesRead",
-			"ForegroundBytesWritten", "FaceTime"}
-	}
-
 	return nil
 }
 
 // mappedColumnsForTool returns the columns that are already mapped to Event fields
 // (including timestamp columns), so they are excluded from the "unmapped" extra.
 func mappedColumnsForTool(tool string) []string {
-	switch tool {
-	case ToolEvtxECmd:
-		return []string{"Channel", "Computer", "UserName", "UserId", "SourceFile",
-			"EventId", "Level", "MapDescription", "PayloadData1", "PayloadData2",
-			"PayloadData3", "PayloadData4", "PayloadData5", "PayloadData6"}
-	case ToolPECmd:
-		return []string{"ExecutableName", "SourceFilename"}
-	case ToolLECmd:
-		return []string{"LocalPath", "NetworkPath", "TargetIDAbsolutePath", "RelativePath", "SourceFile"}
-	case ToolJLECmdAutomatic:
-		return []string{"Path", "LocalPath", "TargetIDAbsolutePath", "SourceFile", "AppIdDescription"}
-	case ToolJLECmdCustom:
-		return []string{"LocalPath", "TargetIDAbsolutePath", "SourceFile", "AppIdDescription"}
-	case ToolAmcacheUnassociatedFiles, ToolAmcacheAssociatedFileEntries:
-		return []string{"FullPath", "Name"}
-	case ToolAmcacheProgramEntries:
-		return []string{"Name", "ProgramName", "Publisher", "Version", "Type"}
-	case ToolAmcacheDeviceContainers:
-		return []string{"KeyName", "FriendlyName", "Manufacturer", "ModelName", "ModelNumber"}
-	case ToolAmcacheDevicePnps:
-		return []string{"KeyName", "Description", "Class", "Manufacturer", "DriverName", "DriverVerVersion"}
-	case ToolAmcacheDriveBinaries:
-		return []string{"DriverName", "DriverCompany", "DriverVersion", "Product", "ProductVersion"}
-	case ToolAmcacheDriverPackages:
-		return []string{"KeyName", "Inf", "Class", "Provider", "Version", "Directory"}
-	case ToolAmcacheShortCuts:
-		return []string{"KeyName", "LnkName"}
-	case ToolSrumECmdAppTimeline, ToolSrumECmdEnergyUsage, ToolSrumECmdNetworkConnections,
-		ToolSrumECmdNetworkUsages, ToolSrumECmdPushNotifications, ToolSrumECmdVfuprov,
-		ToolSrumECmdAppResourceUseInfo:
-		return []string{"ExeInfo", "UserName", "Sid", "ExeInfoDescription"}
-	case ToolRBCmd:
-		return []string{"SourceName", "FileName", "FileType"}
-	case ToolAppCompatCacheParser:
-		return []string{"Path", "SourceFile", "ControlSet", "CacheEntryPosition"}
-	case ToolWxTCmdActivity:
-		return []string{"DisplayText", "Executable", "ActivityType", "DevicePlatform", "TimeZone"}
-	case ToolMFTECmdMFT:
-		return []string{"FileName", "Name", "ParentPath"}
-	case ToolMFTECmdJ:
-		return []string{"Name", "ParentPath"}
-	case ToolSBECmd:
-		return []string{"AbsolutePath"}
+	if t := toolByName[tool]; t != nil {
+		return t.mapped
 	}
 	return nil
 }
