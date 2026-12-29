@@ -2,6 +2,26 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.23.0 (2026-12-29)
+
+Imports, exports and Push no longer hold a whole timeline in memory, and PECmd's Timeline file is recognized. Nothing stored changes; no reimport is needed.
+
+### Added
+
+- **PECmd Timeline files import.** PECmd writes `..._PECmd_Output_Timeline.csv` beside its output, one row per program run with the executable's full path. It is now a recognized EZ Tools format ("PECmd Timeline"). Its events are Prefetch events of type `RunTime`.
+- **Folder import skips a PECmd Timeline file when its PECmd output is beside it.** Every row of the Timeline repeats a `LastRun` or `PreviousRun` time of that output, so taking both would list each run twice. The file is listed under skipped files with the reason. A Timeline file with no output beside it, or imported by itself, is imported.
+
+### Changed
+
+- **A file is inserted while it is read.** Every parser built the whole file's events in memory and then inserted them. Events now go to the database in batches as they are parsed, inside one transaction, so a file that fails part-way still adds nothing. Importing a 2,000,000 row L2T CSV into SQLite peaked at 9 MB of memory instead of 3,044 MB, in the same time (one machine; your numbers will differ).
+- **Import progress reads differently.** The count climbs once, while the file is read and inserted together. "Inserting into database..." now marks the final commit, which on a large SQLite import includes building the indexes.
+- **Export writes rows as the database returns them.** The file is written as `<name>.part` and renamed when it is complete, so an export that fails or is stopped leaves no half-written file and does not replace an earlier export of the same name. The status line shows a running count instead of the total up front.
+- **Push to PostgreSQL copies in batches** instead of reading every event from SQLite first. It is still one PostgreSQL transaction: a push that fails keeps no events there.
+
+### Internal
+
+- All seven parsers share one kit (`internal/parsekit`) and return one result type. Each EZ Tools format is one table entry (`internal/eztoolparser/tools.go`).
+
 ## v0.22.1 (2026-12-28)
 
 Two slow spots left after v0.22.0. Nothing stored changes, and nothing looks different except the wait.
