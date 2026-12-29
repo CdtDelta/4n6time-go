@@ -784,7 +784,7 @@ func (a *App) QueryEvents(req QueryRequest) (*QueryResponse, error) {
 	}
 	totalCount := evidenceCount + notesCount
 
-	events, err := loadGridPage(q, page, pageSize, evidenceCount, notesCount, func(sql string, args []interface{}) ([]*model.Event, error) {
+	events, err := loadGridPage(q, page, pageSize, evidenceCount, notesCount, a.deepPageCheck(ctx), func(sql string, args []interface{}) ([]*model.Event, error) {
 		return a.store.ExecuteQueryContext(ctx, sql, args)
 	})
 	if err != nil {
@@ -854,7 +854,7 @@ func (a *App) AdvancedSearch(req QueryRequest) (*QueryResponse, error) {
 		}
 		totalCount = evidence + notes
 		stage = "query"
-		events, err = loadGridPage(rq, page, pageSize, evidence, notes, r.Query)
+		events, err = loadGridPage(rq, page, pageSize, evidence, notes, nil, r.Query)
 		return err
 	})
 	if err != nil {
@@ -1224,6 +1224,23 @@ type TimelineBucket struct {
 	NotesCount int64  `json:"notesCount"`
 }
 
+// indexOnlyChecker is implemented by a store that can say whether a scan of
+// an index alone is cheap right now (PostgreSQL).
+type indexOnlyChecker interface {
+	IndexOnlyReady(ctx context.Context) bool
+}
+
+// deepPageCheck returns the grid pager's test for finding a far page through
+// the index, or nil when the store has no such path (SQLite, whose OFFSET
+// already skips in the index).
+func (a *App) deepPageCheck(ctx context.Context) func() bool {
+	c, ok := a.store.(indexOnlyChecker)
+	if !ok {
+		return nil
+	}
+	return func() bool { return c.IndexOnlyReady(ctx) }
+}
+
 // histogramJunkDateGuard excludes zeroed and far-future datetimes from the
 // histogram; real dates before 1970 stay. It is ANDed with the request's
 // WHERE on both halves.
@@ -1265,6 +1282,20 @@ func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
 		// WHERE normalizes it, so notes anywhere in the range show.
 		if req.DateFrom != "" && req.DateTo != "" {
 			window = &database.HistogramWindow{From: normalizeDate(req.DateFrom, false), To: normalizeDate(req.DateTo, true)}
+		}
+		// With nothing but a date range asked for, the WHERE restricts only
+		// datetime, and the store may count buckets through the index.
+		undated := req
+		undated.DateFrom, undated.DateTo = "", ""
+		if uq, err := buildSimpleQuery(undated, a.queryDialect(), 0); err == nil {
+			if w, _ := uq.BuildWhere(); w == "" {
+				if window == nil {
+					window = &database.HistogramWindow{}
+				}
+				window.DatetimeOnly = true
+				window.RangeFrom = normalizeDate(req.DateFrom, false)
+				window.RangeTo = normalizeDate(req.DateTo, true)
+			}
 		}
 	}
 

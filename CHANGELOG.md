@@ -2,6 +2,18 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.22.1 (2026-12-28)
+
+Two slow spots left after v0.22.0. Nothing stored changes, and nothing looks different except the wait.
+
+### Performance
+
+Measured on synthetic timelines on one machine (7,800,000 events on SQLite, 1,000,000 on PostgreSQL); your numbers will differ.
+
+- **A large SQLite timeline opens without the long wait.** Opening a 7.8 million event timeline spent about 13 s on two things: the date range (2.7 s, asked for twice) and the chart (a further 7 s), each of which read every event. Both now read the datetime index only: the date range from its two ends, the chart by counting one bucket at a time. The date range went from 2.7 s to under 0.01 s and the chart from 10 s to 0.5 s. The chart takes this path when nothing but a date range is set; with a filter, a keyword, or in a pivot tab it is read as before (about 5.7 s on that timeline for a filter matching a fifth of it).
+- **A page in the middle of a large PostgreSQL timeline.** To reach a far page PostgreSQL visited every row before it. The grid now finds the page's first timestamp in the datetime index and reads from there. A page in the middle of 1,000,000 events went from 0.9 s to 0.06 s. This applies to an unfiltered grid, and only once PostgreSQL has vacuumed the table, which autovacuum does by itself some time after an import (PostgreSQL 13 and later); until then the page is read as before.
+- **The chart on PostgreSQL** groups by `date_trunc` and formats each bucket once instead of formatting every row: 0.64 s to 0.17 s on 1,000,000 events, with or without filters.
+
 ## v0.22.0 (2026-12-28)
 
 Search and the grid now behave the same on SQLite and PostgreSQL, and large timelines page and import faster. Nothing stored changes; no reimport is needed.

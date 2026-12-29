@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/query"
 )
@@ -30,21 +31,35 @@ import (
 func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, whereClause string, whereArgs []interface{}, window *HistogramWindow) ([]TimelineBucket, error) {
 	sources := []string{"log2timeline", query.NotesSource(d)}
 
+	// On SQLite a WHERE that restricts only datetime is answered from the
+	// datetime index (see indexHistogram).
+	var idx *indexHistogram
+	if _, ok := d.(*SQLiteDialect); ok && window != nil && window.DatetimeOnly {
+		idx = newIndexHistogram(ctx, conn, window.RangeFrom, window.RangeTo)
+	}
+
 	var minDate, maxDate string
 	if window != nil {
 		minDate, maxDate = window.From, window.To
 	}
-	for _, src := range sources {
+	for i, src := range sources {
 		if minDate != "" && maxDate != "" {
 			break
 		}
 		var lo, hi sql.NullString
-		rangeSQL := "SELECT " + rangeExpr + " FROM " + src
-		if whereClause != "" {
-			rangeSQL += " " + whereClause
-		}
-		if err := conn.QueryRowContext(ctx, rangeSQL, whereArgs...).Scan(&lo, &hi); err != nil {
-			return nil, fmt.Errorf("getting date range: %w", err)
+		if idx != nil && i == 0 {
+			var err error
+			if lo, hi, err = idx.dateRange(); err != nil {
+				return nil, fmt.Errorf("getting date range: %w", err)
+			}
+		} else {
+			rangeSQL := "SELECT " + rangeExpr + " FROM " + src
+			if whereClause != "" {
+				rangeSQL += " " + whereClause
+			}
+			if err := conn.QueryRowContext(ctx, rangeSQL, whereArgs...).Scan(&lo, &hi); err != nil {
+				return nil, fmt.Errorf("getting date range: %w", err)
+			}
 		}
 		if lo.String != "" && hi.String != "" {
 			minDate, maxDate = lo.String, hi.String
@@ -56,15 +71,19 @@ func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, wh
 	}
 
 	format := histogramBucketFormat(minDate, maxDate)
-	bucketExpr := d.DateFormatSQL("datetime", format)
 	counts := make([]map[string]int64, len(sources))
 	for i, src := range sources {
-		histSQL := "SELECT " + bucketExpr + " as bucket, COUNT(*) as cnt FROM " + src
-		if whereClause != "" {
-			histSQL += " " + whereClause
+		if idx != nil && i == 0 {
+			m, ok, err := idx.counts(format)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				counts[i] = m
+				continue
+			}
 		}
-		histSQL += " GROUP BY bucket ORDER BY bucket"
-		m, err := histogramCounts(ctx, conn, histSQL, whereArgs)
+		m, err := histogramCounts(ctx, conn, histogramSQL(d, format, src, whereClause), whereArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -74,6 +93,178 @@ func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, wh
 	// An explicit window skips the range queries, so a range with no matching
 	// rows lands here and stays empty, as it does without a window.
 	return mergeHistogramBuckets(counts[0], notes), nil
+}
+
+// pgBucketUnit maps a bucket format to its date_trunc unit.
+var pgBucketUnit = map[string]string{
+	"%Y-%m-%d %H:00:00": "hour",
+	"%Y-%m-%d":          "day",
+	"%Y-%m":             "month",
+}
+
+// histogramSQL is the grouped bucket query for one source. whereClause
+// includes the WHERE keyword when non-empty.
+//
+// PostgreSQL groups on date_trunc and formats each bucket once: to_char on
+// every row cost about half of the whole query on a large timeline.
+func histogramSQL(d Dialect, format, src, whereClause string) string {
+	where := ""
+	if whereClause != "" {
+		where = " " + whereClause
+	}
+	if _, ok := d.(*PostgresDialect); ok {
+		if unit, ok := pgBucketUnit[format]; ok {
+			return "SELECT " + d.DateFormatSQL("b", format) + " AS bucket, cnt FROM (SELECT date_trunc('" + unit +
+				"', datetime) AS b, COUNT(*) AS cnt FROM " + src + where + " GROUP BY 1) AS buckets ORDER BY bucket"
+		}
+	}
+	return "SELECT " + d.DateFormatSQL("datetime", format) + " as bucket, COUNT(*) as cnt FROM " + src + where +
+		" GROUP BY bucket ORDER BY bucket"
+}
+
+// histogramDatetimeLayout is the stored text form of a datetime.
+const histogramDatetimeLayout = "2006-01-02 15:04:05"
+
+// histogramBucketBounds returns the first instant of the bucket key names and
+// of the bucket after it, as stored datetime text.
+func histogramBucketBounds(key, format string) (start, end string, ok bool) {
+	switch format {
+	case "%Y-%m-%d":
+		key += " 00:00:00"
+	case "%Y-%m":
+		key += "-01 00:00:00"
+	}
+	t, err := time.Parse(histogramDatetimeLayout, key)
+	if err != nil {
+		return "", "", false
+	}
+	var next time.Time
+	switch format {
+	case "%Y-%m-%d %H:00:00":
+		next = t.Add(time.Hour)
+	case "%Y-%m-%d":
+		next = t.AddDate(0, 0, 1)
+	case "%Y-%m":
+		next = t.AddDate(0, 1, 0)
+	default:
+		return "", "", false
+	}
+	return t.Format(histogramDatetimeLayout), next.Format(histogramDatetimeLayout), true
+}
+
+// indexHistogram answers the histogram's evidence half on SQLite from the
+// datetime index alone, for a WHERE that restricts only datetime. The grouped
+// query formats and sorts every row, and MIN with MAX in one query walks the
+// whole index; together they took about 13 seconds on 7.8 million events.
+//
+// Every query here has exactly one lower and one upper bound on datetime, so
+// SQLite seeks to it. Given the guard's bounds and a tighter pair it may seek
+// on the guard's and walk from there, which is why the bounds are merged in Go
+// and the caller's WHERE is not reused.
+//
+// Stored datetimes are "YYYY-MM-DD HH:MM:SS" text, whose order is time order,
+// so a bucket is the half-open text range [start, end).
+type indexHistogram struct {
+	ctx  context.Context
+	conn sqlQuerier
+	// The merged bounds: the plausible date guard, tightened by the range.
+	lo, hi         string
+	loIncl, hiIncl bool
+}
+
+func newIndexHistogram(ctx context.Context, conn sqlQuerier, from, to string) *indexHistogram {
+	h := &indexHistogram{ctx: ctx, conn: conn, lo: plausibleDateLow, hi: plausibleDateHigh}
+	if from != "" && from > h.lo {
+		h.lo, h.loIncl = from, true
+	}
+	if to != "" && to < h.hi {
+		h.hi, h.hiIncl = to, true
+	}
+	return h
+}
+
+// where is the WHERE for one lower and one upper bound, plus the guard's
+// exclusion of the Unix zero.
+func (h *indexHistogram) where(loIncl, hiIncl bool) string {
+	return h.bounds(loIncl, hiIncl) + " AND datetime <> '" + plausibleDateZero + "'"
+}
+
+// bounds is where without the exclusion: a pure range, which SQLite counts
+// about three times faster than a range with a test on every entry.
+func (h *indexHistogram) bounds(loIncl, hiIncl bool) string {
+	lo, hi := ">", "<"
+	if loIncl {
+		lo = ">="
+	}
+	if hiIncl {
+		hi = "<="
+	}
+	return " WHERE datetime " + lo + " ? AND datetime " + hi + " ?"
+}
+
+// dateRange returns the first and last matching datetime, each read from its
+// end of the index.
+func (h *indexHistogram) dateRange() (lo, hi sql.NullString, err error) {
+	where := h.where(h.loIncl, h.hiIncl)
+	if err = h.conn.QueryRowContext(h.ctx, "SELECT MIN(datetime) FROM log2timeline"+where, h.lo, h.hi).Scan(&lo); err != nil {
+		return
+	}
+	err = h.conn.QueryRowContext(h.ctx, "SELECT MAX(datetime) FROM log2timeline"+where, h.lo, h.hi).Scan(&hi)
+	return
+}
+
+// counts returns the evidence count by bucket: find the next datetime at or
+// after the cursor, count its bucket, move the cursor to the bucket's end.
+// Each step is a seek or a range count in the index, and empty buckets cost
+// nothing. ok is false, and the caller runs the grouped query, when a value
+// is not in the stored form.
+func (h *indexHistogram) counts(format string) (map[string]int64, bool, error) {
+	out := map[string]int64{}
+	cursor, cursorIncl := h.lo, h.loIncl
+	for {
+		var next sql.NullString
+		err := h.conn.QueryRowContext(h.ctx, "SELECT MIN(datetime) FROM log2timeline"+h.where(cursorIncl, h.hiIncl), cursor, h.hi).Scan(&next)
+		if err != nil {
+			return nil, false, fmt.Errorf("histogram query: %w", err)
+		}
+		if !next.Valid {
+			return out, true, nil
+		}
+		if len(next.String) < len(histogramDatetimeLayout) || next.String[10] != ' ' {
+			return nil, false, nil
+		}
+		key := histogramBucketKey(next.String, format)
+		start, end, ok := histogramBucketBounds(key, format)
+		if !ok || next.String < start || next.String >= end {
+			return nil, false, nil
+		}
+		// The bucket, cut to the merged bounds where they fall inside it.
+		from, fromIncl := start, true
+		if cursor > start || (cursor == start && !cursorIncl) {
+			from, fromIncl = cursor, cursorIncl
+		}
+		to, toIncl := end, false
+		if h.hi < end {
+			to, toIncl = h.hi, h.hiIncl
+		}
+		var n int64
+		err = h.conn.QueryRowContext(h.ctx, "SELECT COUNT(*) FROM log2timeline"+h.bounds(fromIncl, toIncl), from, to).Scan(&n)
+		if err != nil {
+			return nil, false, fmt.Errorf("histogram query: %w", err)
+		}
+		// Only the bucket that holds the Unix zero has rows to leave out.
+		zero := plausibleDateZero
+		if (zero > from || (zero == from && fromIncl)) && (zero < to || (zero == to && toIncl)) {
+			var zeroes int64
+			err = h.conn.QueryRowContext(h.ctx, "SELECT COUNT(*) FROM log2timeline WHERE datetime = ?", zero).Scan(&zeroes)
+			if err != nil {
+				return nil, false, fmt.Errorf("histogram query: %w", err)
+			}
+			n -= zeroes
+		}
+		out[key] = n
+		cursor, cursorIncl = end, true
+	}
 }
 
 // windowBuckets keeps the buckets whose key lies between first and last

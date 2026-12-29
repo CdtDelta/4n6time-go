@@ -236,3 +236,48 @@ func TestBuildPageWindow(t *testing.T) {
 		t.Errorf("raw window: %d args, sql:\n%s", len(args), sql)
 	}
 }
+
+// The index page window exists only for an unfiltered query ordered by
+// datetime: with a WHERE, or another order, the caller must use
+// BuildPageWindow.
+func TestBuildDeepPageWindow(t *testing.T) {
+	q := New(50)
+	q.OrderBy("datetime")
+	sql, args, ok := q.BuildDeepPageWindow(60, 140000, false)
+	if !ok || len(args) != 0 {
+		t.Fatalf("ok = %v, args = %v", ok, args)
+	}
+	for _, want := range []string{
+		"WITH page_start AS MATERIALIZED (SELECT datetime AS d FROM log2timeline ORDER BY datetime ASC NULLS LAST LIMIT 1 OFFSET 140000)",
+		" FROM log2timeline WHERE datetime >= (SELECT d FROM page_start) ORDER BY datetime ASC NULLS LAST, rowid ASC LIMIT 60 OFFSET GREATEST(0, 140000 - (SELECT COUNT(*) FROM log2timeline WHERE datetime < (SELECT d FROM page_start)))) AS evidence_page UNION ALL",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("forward window lacks %q:\n%s", want, sql)
+		}
+	}
+	sql, _, _ = q.BuildDeepPageWindow(60, 140000, true)
+	for _, want := range []string{
+		"ORDER BY datetime DESC NULLS FIRST LIMIT 1 OFFSET 140000)",
+		"WHERE datetime <= (SELECT d FROM page_start) ORDER BY datetime DESC NULLS FIRST, rowid DESC LIMIT 60 OFFSET GREATEST(0, 140000 - (SELECT COUNT(*) FROM log2timeline WHERE datetime > (SELECT d FROM page_start)) - (SELECT COUNT(*) FROM log2timeline WHERE datetime IS NULL))",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("reverse window lacks %q:\n%s", want, sql)
+		}
+	}
+	if !strings.HasSuffix(sql, " ORDER BY datetime ASC NULLS LAST, rowid ASC") {
+		t.Errorf("reverse window is not sorted forward at the end:\n%s", sql)
+	}
+
+	q.AddPredicate(Simple("host", Equal, "WS1"))
+	if _, _, ok := q.BuildDeepPageWindow(60, 140000, false); ok {
+		t.Error("ok with a WHERE")
+	}
+	q = New(50)
+	q.OrderBy("host")
+	if _, _, ok := q.BuildDeepPageWindow(60, 140000, false); ok {
+		t.Error("ok when ordered by host")
+	}
+	if _, _, ok := NewRaw(50, "host = 'WS1'").BuildDeepPageWindow(60, 140000, false); ok {
+		t.Error("ok for a raw clause")
+	}
+}
