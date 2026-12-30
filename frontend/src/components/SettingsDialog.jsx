@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { GetTabLimit, SetTabLimit, GetAutoRestoreTabs, SetAutoRestoreTabs, GetPostgresHost, SetPostgresHost, GetFormulaSafeExport, SetFormulaSafeExport } from '../../wailsjs/go/main/App'
+import { GetTabLimit, SetTabLimit, GetAutoRestoreTabs, SetAutoRestoreTabs, GetPostgresHost, SetPostgresHost, GetFormulaSafeExport, SetFormulaSafeExport } from '../../wailsjs/go/app/App'
 
 function SettingsDialog({ visible, onClose, onTabLimitChange }) {
   const [limitInput, setLimitInput] = useState('5')

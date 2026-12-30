@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { ConnectPostgres, CreatePostgresDatabase, CancelPostgresConnect, GetOpenFailure, GetPostgresHost } from '../../wailsjs/go/main/App'
+import { ConnectPostgres, CreatePostgresDatabase, CancelPostgresConnect, GetOpenFailure, GetPostgresHost } from '../../wailsjs/go/app/App'
 
 // The fields as the dialog first shows them after startup. The first open
 // then replaces the host with the default PostgreSQL hostname from Settings

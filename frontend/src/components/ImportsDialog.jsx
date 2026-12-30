@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GetImports } from '../../wailsjs/go/main/App'
+import { GetImports } from '../../wailsjs/go/app/App'
 
 // summaryDates is the span of an import's dated events, or a dash when the
 // import has no summary (it was made by a version before v0.21.0).

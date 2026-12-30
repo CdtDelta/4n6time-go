@@ -22,7 +22,7 @@ Supported import formats:
 - TLN: 5-field pipe-delimited timeline format
 - L2TTLN: 7-field pipe-delimited extended timeline format
 - Dynamic CSV: Plaso default output with variable columns defined by header row
-- EZ Tools CSV: Output from Eric Zimmerman's tools (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 38 subtypes). Auto-detected when importing single files; use Import Folder (Recursive) for batch import.
+- EZ Tools CSV: Output from Eric Zimmerman's tools (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 39 subtypes). Auto-detected when importing single files; use Import Folder (Recursive) for batch import.
 - macOS Unified Log: CSV and JSONL output from Mandiant's unifiedlog_iterator. Auto-detected when importing single files and picked up by Import Folder (Recursive). See the macOS Unified Log Import section.
 - mac_apt: CSV and JSONL output from ydkhatri's mac_apt. Auto-detected when importing single files and picked up by Import Folder (Recursive). See the mac_apt Import section.
 

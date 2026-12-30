@@ -3,7 +3,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   Brush, CartesianGrid, ReferenceArea,
 } from 'recharts'
-import { GetTimelineHistogram } from '../../wailsjs/go/main/App'
+import { GetTimelineHistogram } from '../../wailsjs/go/app/App'
 import { isSuperseded } from '../requestErrors'
 import themes from '../themes'
 

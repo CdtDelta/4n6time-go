@@ -3,7 +3,7 @@ import { AgGridReact } from 'ag-grid-react'
 import 'ag-grid-community/styles/ag-grid.css'
 import 'ag-grid-community/styles/ag-theme-alpine.css'
 
-import { OpenDatabase, SelectImportFile, SelectImportFolder, ImportCSV, ImportFolderRecursive, GetImports, GetCurrentDBInfo, CloseDatabase, QueryEvents, ExportCSV, GetVersion, ToggleBookmark, ConnectPostgres, CreatePostgresDatabase, PushToPostgres, AddExaminerNote, DeleteExaminerNote, UpdateExaminerNoteColor, AdvancedSearch, SaveQuery, BulkUpdateColor, BulkAddTag, BulkSetBookmark, GetTabLimit, SaveTabSession, LoadTabSession, GetAutoRestoreTabs, ForceQuit, NeedsOffsetUpgrade, UpgradeOffsetColumn, CheckPushTargetOffset, UpgradePushTargetOffset, GetLastImportFailure, GetReadOnlyOpenFailure, GetOpenFailure, RecountEvents } from '../wailsjs/go/main/App'
+import { OpenDatabase, SelectImportFile, SelectImportFolder, ImportCSV, ImportFolderRecursive, GetImports, GetCurrentDBInfo, CloseDatabase, QueryEvents, ExportCSV, GetVersion, ToggleBookmark, ConnectPostgres, CreatePostgresDatabase, PushToPostgres, AddExaminerNote, DeleteExaminerNote, UpdateExaminerNoteColor, AdvancedSearch, SaveQuery, BulkUpdateColor, BulkAddTag, BulkSetBookmark, GetTabLimit, SaveTabSession, LoadTabSession, GetAutoRestoreTabs, ForceQuit, NeedsOffsetUpgrade, UpgradeOffsetColumn, CheckPushTargetOffset, UpgradePushTargetOffset, GetLastImportFailure, GetReadOnlyOpenFailure, GetOpenFailure, RecountEvents } from '../wailsjs/go/app/App'
 import ImportProgress from './components/ImportProgress'
 import ImportLabelDialog from './components/ImportLabelDialog'
 import PostgresDialog from './components/PostgresDialog'
@@ -189,16 +189,16 @@ function App() {
   const [showRecursiveSummary, setShowRecursiveSummary] = useState(false)
   const [recursiveSummary, setRecursiveSummary] = useState(null)
   const [importNotice, setImportNotice] = useState(null)
-  // importFailure is the main.ImportFailure of a failed single-file import.
+  // importFailure is the app.ImportFailure of a failed single-file import.
   const [importFailure, setImportFailure] = useState(null)
   const [showImports, setShowImports] = useState(false)
-  // readOnlyOpen is the main.ReadOnlyOpenFailure of a database that needs an
+  // readOnlyOpen is the app.ReadOnlyOpenFailure of a database that needs an
   // upgrade but is on read-only storage.
   const [readOnlyOpen, setReadOnlyOpen] = useState(null)
-  // openFailure is the main.OpenFailure of any other failed open, connect,
+  // openFailure is the app.OpenFailure of any other failed open, connect,
   // or create.
   const [openFailure, setOpenFailure] = useState(null)
-  // recountResult is the main.RecountResult of Tools > Recount Events.
+  // recountResult is the app.RecountResult of Tools > Recount Events.
   // eventCountOverride shows its total in the header without replacing dbInfo,
   // which would refetch the histogram and filter panel; it is cleared whenever
   // dbInfo changes.

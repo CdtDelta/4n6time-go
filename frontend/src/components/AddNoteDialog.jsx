@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AddExaminerNote } from '../../wailsjs/go/main/App'
+import { AddExaminerNote } from '../../wailsjs/go/app/App'
 
 function AddNoteDialog({ visible, onClose, onAdded }) {
   const [datetime, setDatetime] = useState('')
