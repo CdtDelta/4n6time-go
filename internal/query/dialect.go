@@ -1,5 +1,10 @@
 package query
 
+import (
+	"fmt"
+	"strings"
+)
+
 // QueryDialect abstracts SQL syntax differences needed for query building.
 // Each database backend provides an implementation. The default is SQLite.
 type QueryDialect interface {
@@ -39,6 +44,22 @@ type QueryDialect interface {
 	// pattern from LikePattern. fold is LikePattern's second result: the
 	// pattern has letters outside ASCII.
 	LikeSQL(field string, negate bool, placeholder string, fold bool) string
+
+	// AnyLikeSQL returns one expression that is true when the LikePattern
+	// pattern matches in any of fields, ignoring case as LikeSQL does. The
+	// fields are joined with AnyLikeSeparator, a character no pattern typed
+	// by a person holds, so a match cannot run from one field into the next.
+	AnyLikeSQL(fields []string, placeholder string, fold bool) string
+}
+
+// AnyLikeSeparator is the ASCII unit separator, as a character code.
+const AnyLikeSeparator = 31
+
+// SQLiteAnyLike is AnyLikeSQL for SQLite, over quoted column names.
+// concat_ws skips NULL columns, which a LIKE would not match either.
+func SQLiteAnyLike(columns []string, placeholder string, fold bool) string {
+	joined := fmt.Sprintf("concat_ws(char(%d), %s)", AnyLikeSeparator, strings.Join(columns, ", "))
+	return SQLiteLike(joined, false, placeholder, fold)
 }
 
 // sqliteQueryDialect is the default dialect, producing SQLite-compatible SQL.
@@ -60,6 +81,18 @@ func (d sqliteQueryDialect) OffsetSQLType() string { return "INTEGER" }
 
 func (d sqliteQueryDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
 	return SQLiteLike(d.QuoteColumn(field), negate, placeholder, fold)
+}
+
+// UnindexedColumn uses SQLite's unary plus, which leaves the value alone and
+// keeps the planner from using the column's index.
+func (d sqliteQueryDialect) UnindexedColumn(col string) string { return "+" + col }
+
+func (d sqliteQueryDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
+	cols := make([]string, len(fields))
+	for i, f := range fields {
+		cols[i] = d.QuoteColumn(f)
+	}
+	return SQLiteAnyLike(cols, placeholder, fold)
 }
 
 // SQLiteLike is the SQLite LIKE expression, shared with the database

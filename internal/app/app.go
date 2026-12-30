@@ -392,6 +392,7 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 
 	// ImportFile records the import, stamps its events, and finalizes the record.
 	// The import error text is the same one Format.Import produces.
+	eventsBefore := eventsBeforeImport(store)
 	res, err := importer.ImportFile(csvPath, format, formatLabel, label, store, progress, a.logWrite)
 	fail.ImportID = res.ID
 	if err != nil {
@@ -416,7 +417,7 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 	a.emit("import:progress", map[string]interface{}{
 		"phase": "metadata", "message": "Building metadata and indexes...", "count": 0, "total": 0,
 	})
-	if err := store.UpdateMetadata(); err != nil {
+	if err := refreshMetadata(store, eventsBefore); err != nil {
 		closeOnError()
 		fail.Stage = importStageMetadata
 		return nil, a.importFailed(fail, fmt.Errorf("updating metadata: %w", err))
@@ -526,6 +527,7 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 		})
 	}
 
+	eventsBefore := eventsBeforeImport(store)
 	summary, err := importer.ImportFolderRecursive(dirPath, store, label, a.logWrite, progressCallback)
 	if err != nil {
 		closeOnError()
@@ -535,7 +537,7 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 	a.emit("import:progress", map[string]interface{}{
 		"phase": "metadata", "message": "Building metadata and indexes...", "count": 0, "total": 0,
 	})
-	if err := store.UpdateMetadata(); err != nil {
+	if err := refreshMetadata(store, eventsBefore); err != nil {
 		closeOnError()
 		return nil, fmt.Errorf("updating metadata: %w", err)
 	}
@@ -664,11 +666,7 @@ func buildSimpleQuery(req QueryRequest, d query.QueryDialect, pageSize int) (*qu
 	}
 
 	if req.SearchText != "" {
-		var searchPreds []*query.Predicate
-		for _, field := range keywordSearchFields {
-			searchPreds = append(searchPreds, query.Simple(field, query.Like, req.SearchText))
-		}
-		q.AddConstraint(query.Combine(searchPreds, query.OR))
+		q.AddConstraint(query.AnyLike(keywordSearchFields, req.SearchText))
 	}
 	if req.BookmarkOnly {
 		q.AddConstraint(query.Simple("bookmark", query.Equal, "1"))
@@ -1310,8 +1308,10 @@ func (a *App) deepPageCheck(ctx context.Context) func() bool {
 
 // histogramJunkDateGuard excludes zeroed and far-future datetimes from the
 // histogram; real dates before 1970 stay. It is ANDed with the request's
-// WHERE on both halves.
-const histogramJunkDateGuard = database.PlausibleDateGuard
+// WHERE on both halves, in the form the open database plans best.
+func (a *App) histogramJunkDateGuard() string {
+	return database.PlausibleDateGuardFor(a.driver)
+}
 
 // GetTimelineHistogram returns evidence and examiner note counts bucketed by
 // time interval. The WHERE is the grid's: buildSimpleQuery in simple mode
@@ -1367,7 +1367,7 @@ func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
 		}
 	}
 
-	whereClause := "WHERE " + histogramJunkDateGuard
+	whereClause := "WHERE " + a.histogramJunkDateGuard()
 	if where != "" {
 		whereClause += " AND " + where
 	}

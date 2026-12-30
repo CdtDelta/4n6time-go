@@ -42,27 +42,34 @@ func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, wh
 	if window != nil {
 		minDate, maxDate = window.From, window.To
 	}
+	// With no window given, the range comes from the matching rows. Reading
+	// it used to be one pass over them and counting the buckets a second; on
+	// a filter no index serves that is two table scans. One pass now does
+	// both: the rows are counted by day, with each day's first and last
+	// datetime, and the days are added up into months in Go when the range
+	// asks for months. Only a range inside one day needs the hourly query.
+	days := make([]*dayHistogram, len(sources))
 	for i, src := range sources {
 		if minDate != "" && maxDate != "" {
 			break
 		}
-		var lo, hi sql.NullString
+		var lo, hi string
 		if idx != nil && i == 0 {
-			var err error
-			if lo, hi, err = idx.dateRange(); err != nil {
+			l, h, err := idx.dateRange()
+			if err != nil {
 				return nil, fmt.Errorf("getting date range: %w", err)
 			}
+			lo, hi = l.String, h.String
 		} else {
-			rangeSQL := "SELECT " + rangeExpr + " FROM " + src
-			if whereClause != "" {
-				rangeSQL += " " + whereClause
+			day, err := histogramByDay(ctx, conn, d, rangeExpr, src, whereClause, whereArgs)
+			if err != nil {
+				return nil, err
 			}
-			if err := conn.QueryRowContext(ctx, rangeSQL, whereArgs...).Scan(&lo, &hi); err != nil {
-				return nil, fmt.Errorf("getting date range: %w", err)
-			}
+			days[i] = day
+			lo, hi = day.lo, day.hi
 		}
-		if lo.String != "" && hi.String != "" {
-			minDate, maxDate = lo.String, hi.String
+		if lo != "" && hi != "" {
+			minDate, maxDate = lo, hi
 			break
 		}
 	}
@@ -83,6 +90,12 @@ func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, wh
 				continue
 			}
 		}
+		if days[i] != nil {
+			if m, ok := days[i].buckets(format); ok {
+				counts[i] = m
+				continue
+			}
+		}
 		m, err := histogramCounts(ctx, conn, histogramSQL(d, format, src, whereClause), whereArgs)
 		if err != nil {
 			return nil, err
@@ -93,6 +106,76 @@ func runHistogram(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, wh
 	// An explicit window skips the range queries, so a range with no matching
 	// rows lands here and stays empty, as it does without a window.
 	return mergeHistogramBuckets(counts[0], notes), nil
+}
+
+// dayHistogram is one source's matching rows counted by day, with the first
+// and last datetime among them ("" when nothing matched).
+type dayHistogram struct {
+	counts map[string]int64
+	lo, hi string
+}
+
+// buckets returns the counts in format, when they can be had from the days:
+// as they are for daily buckets, summed for monthly ones. Hourly buckets
+// cannot, and report false.
+func (h *dayHistogram) buckets(format string) (map[string]int64, bool) {
+	switch format {
+	case "%Y-%m-%d":
+		return h.counts, true
+	case "%Y-%m":
+		months := map[string]int64{}
+		for day, n := range h.counts {
+			if len(day) < 7 {
+				return nil, false
+			}
+			months[day[:7]] += n
+		}
+		return months, true
+	}
+	return nil, false
+}
+
+// histogramByDay counts one source's matching rows by day and finds their
+// range, in a single pass. The day label is the one histogramSQL produces for
+// daily buckets, and rangeExpr formats the range as the range query did.
+func histogramByDay(ctx context.Context, conn sqlQuerier, d Dialect, rangeExpr, src, whereClause string, whereArgs []interface{}) (*dayHistogram, error) {
+	where := ""
+	if whereClause != "" {
+		where = " " + whereClause
+	}
+	var q string
+	if _, ok := d.(*PostgresDialect); ok {
+		q = "SELECT " + d.DateFormatSQL("date_trunc('day', datetime)", "%Y-%m-%d") + " AS bucket, COUNT(*), " + rangeExpr +
+			" FROM " + src + where + " GROUP BY date_trunc('day', datetime)"
+	} else {
+		q = "SELECT " + d.DateFormatSQL("datetime", "%Y-%m-%d") + " AS bucket, COUNT(*), " + rangeExpr +
+			" FROM " + src + where + " GROUP BY bucket"
+	}
+	rows, err := conn.QueryContext(ctx, q, whereArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("histogram query: %w", err)
+	}
+	defer rows.Close()
+	h := &dayHistogram{counts: map[string]int64{}}
+	for rows.Next() {
+		var bucket string
+		var n int64
+		var lo, hi sql.NullString
+		if err := rows.Scan(&bucket, &n, &lo, &hi); err != nil {
+			return nil, fmt.Errorf("scanning bucket: %w", err)
+		}
+		h.counts[bucket] += n
+		if lo.String != "" && (h.lo == "" || lo.String < h.lo) {
+			h.lo = lo.String
+		}
+		if hi.String > h.hi {
+			h.hi = hi.String
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("histogram query: %w", err)
+	}
+	return h, nil
 }
 
 // pgBucketUnit maps a bucket format to its date_trunc unit.

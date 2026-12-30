@@ -2,6 +2,18 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.23.2 (2026-12-30)
+
+Speed on large cases, measured on a 5,000,000 event test case. Results are the same as before; nothing stored changes and no reimport is needed.
+
+### Changed
+
+- **Filtered charts on SQLite are several times faster.** With a keyword, a filter or a tab open, SQLite read nearly the whole table through the datetime index one row at a time, and the chart read the matching rows twice (once for the date range, once for the counts). The chart now reads them once and SQLite is steered to a plain scan. Chart with a keyword 38 s to 6 s; chart on a "description contains" tab 28 s to 2 s; that tab's date range 14 s to 2 s; chart with a source filter 1.4 s to 0.9 s. On PostgreSQL the keyword chart went from 7.6 s to 2.5 s.
+- **Keyword search does less work per row.** The fourteen searched columns were matched one at a time; they are now matched in one comparison per row. A keyword search over the grid went from 7.4 s to 2.5 s on PostgreSQL and from 5.4 s to 4.5 s on SQLite. A keyword cannot match across two columns.
+- **A search that matches few rows shows its first page sooner on SQLite.** The page was found by walking the whole timeline in date order until enough matches turned up. With few matches SQLite now finds them first and sorts only those (7.9 s to 1.9 s for 2,187 matches).
+- **A tab's filter lists load faster on SQLite.** The six lists were six reads of the tab's rows; they are now one (5.2 s to 2.0 s on a tab of 1,000,000 events).
+- **After an import into a case that already has events, the filter lists are updated from the new rows only.** They were rebuilt from the whole table after every import, about 7 s on the test case however small the import. Adding 10,000 events now takes under a second there (0.4 s on PostgreSQL). Color and tag lists are still rebuilt in full, since those can be edited. The first import into an empty case is unchanged.
+
 ## v0.23.1 (2026-12-30)
 
 Two safety fixes from the code review. Nothing stored changes; no reimport is needed.

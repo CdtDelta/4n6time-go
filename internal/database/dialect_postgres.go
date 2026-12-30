@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/query"
 )
@@ -51,6 +52,16 @@ func (d *PostgresDialect) LikeSQL(field string, negate bool, placeholder string,
 		op = "NOT ILIKE"
 	}
 	return col + " " + op + " " + placeholder + ` ESCAPE '\'`
+}
+
+// AnyLikeSQL joins the fields with concat_ws, which skips NULLs and takes
+// any column type, and matches the pattern once.
+func (d *PostgresDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
+	cols := make([]string, len(fields))
+	for i, f := range fields {
+		cols[i] = d.QuoteColumn(f)
+	}
+	return fmt.Sprintf("concat_ws(chr(%d), %s) ILIKE %s ESCAPE '\\'", query.AnyLikeSeparator, strings.Join(cols, ", "), placeholder)
 }
 
 func (d *PostgresDialect) DateBetweenSQL(paramIdx1, paramIdx2 int) string {

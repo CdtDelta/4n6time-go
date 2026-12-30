@@ -21,6 +21,20 @@ type pageQuery interface {
 	BuildCombined() (string, []interface{})
 	BuildPageWindow(limit, offset int, desc bool) (string, []interface{})
 	BuildDeepPageWindow(limit, offset int, desc bool) (string, []interface{}, bool)
+	BuildSortedPageWindow(limit, offset int, desc bool) (string, []interface{}, bool)
+}
+
+// sortedPageMaxMatches is the most matching evidence rows for which a page is
+// read by finding the matches first and sorting them (BuildSortedPageWindow).
+// Past it the sort itself gets expensive and the index walk is kept.
+const sortedPageMaxMatches = 50000
+
+// sortedPage reports whether a page should be read that way. The index walk
+// stops after the rows it skips and the rows it returns, so with matches
+// spread evenly it covers about (skip+limit)/matches of the timeline. When
+// that is a tenth or more, one pass over the table is the cheaper read.
+func sortedPage(evidenceTotal, skip, limit int64) bool {
+	return evidenceTotal > 0 && evidenceTotal <= sortedPageMaxMatches && evidenceTotal <= 10*(skip+limit)
 }
 
 // deepPageFrom is the evidence offset past which a PostgreSQL page is found
@@ -100,6 +114,15 @@ func loadGridPage(q pageQuery, page, pageSize int, evidenceTotal, notesTotal int
 			if loaded && deepPageHook != nil {
 				deepPageHook()
 			}
+		}
+	}
+	if !loaded && sortedPage(evidenceTotal, sqlOffset, limit) {
+		if sql, args, ok := q.BuildSortedPageWindow(int(limit), int(sqlOffset), desc); ok {
+			rows, err = run(sql, args)
+			if err != nil {
+				return nil, err
+			}
+			loaded = true
 		}
 	}
 	if !loaded {
