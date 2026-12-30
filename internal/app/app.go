@@ -40,6 +40,12 @@ type App struct {
 	lastImportFailure *ImportFailure
 	importFailMu      sync.Mutex
 
+	// storeMu guards store and driver; storeGate and storeLongOps order the
+	// calls that take it (store_lock.go).
+	storeMu      sync.RWMutex
+	storeGate    sync.Mutex
+	storeLongOps int
+
 	// lastReadOnlyOpen is set when the most recent OpenDatabase failed because
 	// the database needs a migration and is on read-only storage
 	// (GetReadOnlyOpenFailure).
@@ -172,8 +178,16 @@ func (a *App) startup(ctx context.Context) {
 // shutdown is called when the app is closing.
 func (a *App) shutdown(ctx context.Context) {
 	a.logInfo("Application shutting down")
+	// Wait a moment for running calls, then close regardless: the process
+	// is exiting.
+	a.storeGate.Lock()
+	locked := a.waitForStoreUsers(storeChangeWait)
+	a.storeGate.Unlock()
 	if a.store != nil {
 		a.store.Close()
+	}
+	if locked {
+		a.storeMu.Unlock()
 	}
 	a.logMu.Lock()
 	if a.logFile != nil {
@@ -203,18 +217,17 @@ func (a *App) ForceQuit() {
 
 // -- File Operations --
 
-// CloseDatabase closes the current database and returns to the welcome screen.
-func (a *App) CloseDatabase() {
-	if a.store != nil {
-		if a.driver == "postgres" {
-			a.logInfo("PostgreSQL disconnected")
-		} else {
-			a.logInfo("Database closed: " + a.store.Path())
-		}
-		a.store.Close()
-		a.store = nil
-		a.driver = ""
+// CloseDatabase closes the current database and returns to the welcome
+// screen. It waits for running queries to stop; while an import, export or
+// push is running it returns errStoreBusy and the database stays open.
+func (a *App) CloseDatabase() error {
+	if !a.lockStoreForChange(storeChangeWait) {
+		a.logWarn("Close refused: " + errStoreBusy.Error())
+		return errStoreBusy
 	}
+	defer a.storeMu.Unlock()
+	a.closeStoreLocked()
+	return nil
 }
 
 // OpenDatabase opens a file dialog and loads an existing database.
@@ -288,7 +301,7 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 
 	// fail describes every failure for the dialog and the log. Backend and
 	// NewDatabase are updated once the target store is known.
-	fail := ImportFailure{Path: csvPath, Backend: a.driver}
+	fail := ImportFailure{Path: csvPath, Backend: a.openDriver()}
 
 	// The registry defines detection order; the first matching format wins.
 	format, formatLabel, err := importer.DetectFile(csvPath)
@@ -301,9 +314,18 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 	importStart := time.Now()
 	a.logInfo("Import started: " + formatName + " from " + csvPath)
 
-	// Determine target store: import into existing database or create new SQLite
+	// An import into the open database holds the read lock until it ends,
+	// so the database cannot be closed or replaced under it. With none open
+	// the import fills a new store, which becomes the open one at the end.
 	var store database.Store
-	importIntoExisting := a.store != nil && (a.driver == "postgres" || a.driver == "sqlite")
+	release := a.useStoreLong()
+	importIntoExisting := a.store != nil
+	fail.Backend = a.driver
+	if importIntoExisting {
+		defer release()
+	} else {
+		release()
+	}
 
 	if !importIntoExisting {
 		// No database open: prompt for new SQLite file path
@@ -320,12 +342,6 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 		}
 		if dbPath == "" {
 			return nil, nil
-		}
-
-		// Close any existing database
-		if a.store != nil {
-			a.store.Close()
-			a.store = nil
 		}
 
 		fail.Backend = "sqlite"
@@ -408,15 +424,25 @@ func (a *App) ImportCSV(csvPath, label string) (*DBInfo, error) {
 	a.logInfo("Metadata update complete")
 
 	if !importIntoExisting {
-		a.store = store
-		a.driver = "sqlite"
+		if err := a.switchStore(store, "sqlite"); err != nil {
+			store.Close()
+			fail.Stage = importStageReload
+			return nil, a.importFailed(fail, fmt.Errorf("the import finished, but another database was opened meanwhile and is busy: %w", err))
+		}
 	}
 	a.emit("import:progress", map[string]interface{}{
 		"phase": "done", "message": fmt.Sprintf("Import complete: %d events", total), "count": total, "total": total,
 	})
 	a.logInfo(fmt.Sprintf("Import complete: %d %s events in %s", total, formatName, time.Since(importStart).Round(time.Millisecond)))
 
-	info, err := a.getDBInfo()
+	// The read lock is held here only when the import went into the open
+	// database; a new one became the open database just above.
+	var info *DBInfo
+	if importIntoExisting {
+		info, err = a.getDBInfo()
+	} else {
+		info, err = a.currentDBInfo()
+	}
 	if err != nil {
 		fail.Stage = importStageReload
 		fail.NewDatabase = "" // the new database is open now
@@ -446,8 +472,17 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 	importStart := time.Now()
 	a.logInfo("Recursive folder import started: " + dirPath)
 
+	// An import into the open database holds the read lock until it ends,
+	// so the database cannot be closed or replaced under it. With none open
+	// the import fills a new store, which becomes the open one at the end.
 	var store database.Store
-	importIntoExisting := a.store != nil && (a.driver == "postgres" || a.driver == "sqlite")
+	release := a.useStoreLong()
+	importIntoExisting := a.store != nil
+	if importIntoExisting {
+		defer release()
+	} else {
+		release()
+	}
 
 	if !importIntoExisting {
 		dbPath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
@@ -462,11 +497,6 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 		}
 		if dbPath == "" {
 			return nil, nil
-		}
-
-		if a.store != nil {
-			a.store.Close()
-			a.store = nil
 		}
 
 		store, err = database.CreateStore("sqlite", dbPath, nil)
@@ -512,8 +542,10 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 	a.logInfo("Metadata update complete")
 
 	if !importIntoExisting {
-		a.store = store
-		a.driver = "sqlite"
+		if err := a.switchStore(store, "sqlite"); err != nil {
+			store.Close()
+			return nil, fmt.Errorf("the import finished into %s, but another database was opened meanwhile and is busy: %w", store.Path(), err)
+		}
 	}
 
 	a.emit("import:progress", map[string]interface{}{
@@ -531,6 +563,7 @@ func (a *App) ImportFolderRecursive(dirPath, label string) (*importer.ImportSumm
 // GetCurrentDBInfo returns database info for the currently open database.
 // Returns nil without error if no database is open.
 func (a *App) GetCurrentDBInfo() (*DBInfo, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, nil
 	}
@@ -736,6 +769,7 @@ type QueryResponse struct {
 // slot: a newer QueryEvents or AdvancedSearch cancels it, and it then returns
 // errSuperseded.
 func (a *App) QueryEvents(req QueryRequest) (*QueryResponse, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -818,6 +852,7 @@ var (
 // bookmark-only are not applied in advanced mode. Returns the same result
 // format as QueryEvents, and shares its grid request slot.
 func (a *App) AdvancedSearch(req QueryRequest) (*QueryResponse, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -936,6 +971,7 @@ func splitIDs(ids []int64) (regular, examiner []int64) {
 // row's grid ID (negative for notes), tag, and color, so the frontend can
 // patch the rows without reloading the page.
 func (a *App) BulkUpdateColor(ids []int64, color string) ([]database.BulkEditRow, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -966,6 +1002,7 @@ func (a *App) BulkUpdateColor(ids []int64, color string) ([]database.BulkEditRow
 // are updated; examiner note tags are immutable. It returns each updated
 // row's ID, tag, and color; notes are never among them.
 func (a *App) BulkAddTag(ids []int64, tag string) ([]database.BulkEditRow, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -985,6 +1022,7 @@ func (a *App) BulkAddTag(ids []int64, tag string) ([]database.BulkEditRow, error
 // BulkSetBookmark sets the bookmark value on multiple events. Positive IDs update
 // log2timeline; negative IDs update examiner_notes.
 func (a *App) BulkSetBookmark(ids []int64, value int64) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1005,6 +1043,7 @@ func (a *App) BulkSetBookmark(ids []int64, value int64) error {
 
 // ExportCSV exports the current filtered results to a CSV file.
 func (a *App) ExportCSV(req QueryRequest) (string, error) {
+	defer a.useStoreLong()()
 	if a.store == nil {
 		return "", fmt.Errorf("no database open")
 	}
@@ -1154,6 +1193,7 @@ func (a *App) buildSimpleExportQuery(req QueryRequest) (string, []interface{}, e
 
 // GetDistinctValues returns distinct values for a given field (for filter dropdowns).
 func (a *App) GetDistinctValues(field string) (map[string]int64, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1190,6 +1230,13 @@ func (a *App) tabBaseWhere(baseField, baseOp, baseValue string) (string, []inter
 // GetFilteredDistinctValues returns distinct values for a field scoped to a base query (tab filter).
 // Used to populate filter dropdowns with only values relevant to the active tab's base query.
 func (a *App) GetFilteredDistinctValues(field, baseField, baseOp, baseValue string) (map[string]int64, error) {
+	defer a.useStore()()
+	return a.filteredDistinctValues(field, baseField, baseOp, baseValue)
+}
+
+// filteredDistinctValues is GetFilteredDistinctValues for callers that
+// already hold the open database.
+func (a *App) filteredDistinctValues(field, baseField, baseOp, baseValue string) (map[string]int64, error) {
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1208,6 +1255,7 @@ func (a *App) GetFilteredDistinctValues(field, baseField, baseOp, baseValue stri
 
 // GetFilteredMinMaxDate returns the date range of events scoped to a base query (tab filter).
 func (a *App) GetFilteredMinMaxDate(baseField, baseOp, baseValue string) ([]string, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1224,6 +1272,7 @@ func (a *App) GetFilteredMinMaxDate(baseField, baseOp, baseValue string) ([]stri
 
 // GetMinMaxDate returns the date range of events in the database.
 func (a *App) GetMinMaxDate() ([]string, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1271,6 +1320,7 @@ const histogramJunkDateGuard = database.PlausibleDateGuard
 // advanced export builds it. A simple-mode date range is passed as the
 // histogram window; otherwise the store takes it from the matching rows.
 func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1349,6 +1399,7 @@ func (a *App) GetTimelineHistogram(req QueryRequest) ([]TimelineBucket, error) {
 
 // GetTags returns all distinct tags.
 func (a *App) GetTags() ([]string, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1357,6 +1408,7 @@ func (a *App) GetTags() ([]string, error) {
 
 // GetImports returns every import record in the open database, ordered by ID.
 func (a *App) GetImports() ([]model.ImportRecord, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1365,6 +1417,7 @@ func (a *App) GetImports() ([]model.ImportRecord, error) {
 
 // GetImport returns one import record, or nil if the ID does not exist.
 func (a *App) GetImport(id int64) (*model.ImportRecord, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1389,6 +1442,7 @@ func (a *App) importFileNames() (map[int64]string, error) {
 // UpdateEventFields updates specific fields on an event.
 // Rejects negative IDs since examiner notes use a different update path.
 func (a *App) UpdateEventFields(rowid int64, fields map[string]interface{}) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1401,6 +1455,7 @@ func (a *App) UpdateEventFields(rowid int64, fields map[string]interface{}) erro
 // ToggleBookmark toggles the bookmark flag on an event or examiner note.
 // Negative IDs are routed to the examiner notes table.
 func (a *App) ToggleBookmark(rowid int64) (int64, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return 0, fmt.Errorf("no database open")
 	}
@@ -1414,6 +1469,7 @@ func (a *App) ToggleBookmark(rowid int64) (int64, error) {
 // datetime must parse under parseNoteDatetime and is stored in its canonical
 // form on both backends.
 func (a *App) AddExaminerNote(datetime, description string) (int64, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return 0, fmt.Errorf("no database open")
 	}
@@ -1432,6 +1488,7 @@ func (a *App) AddExaminerNote(datetime, description string) (int64, error) {
 // DeleteExaminerNote deletes an examiner note. The frontend passes the negated ID;
 // this method converts it to the positive internal ID.
 func (a *App) DeleteExaminerNote(negatedID int64) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1449,6 +1506,7 @@ func (a *App) DeleteExaminerNote(negatedID int64) error {
 // UpdateExaminerNoteColor updates the color of an examiner note.
 // The frontend passes the negated ID.
 func (a *App) UpdateExaminerNoteColor(negatedID int64, color string) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1461,6 +1519,7 @@ func (a *App) UpdateExaminerNoteColor(negatedID int64, color string) error {
 // ToggleExaminerNoteBookmark toggles the bookmark on an examiner note.
 // The frontend passes the negated ID.
 func (a *App) ToggleExaminerNoteBookmark(negatedID int64) (int64, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return 0, fmt.Errorf("no database open")
 	}
@@ -1474,6 +1533,7 @@ func (a *App) ToggleExaminerNoteBookmark(negatedID int64) (int64, error) {
 
 // GetSavedQueries returns all saved queries.
 func (a *App) GetSavedQueries() ([]database.SavedQuery, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -1482,6 +1542,7 @@ func (a *App) GetSavedQueries() ([]database.SavedQuery, error) {
 
 // SaveQuery stores a named query.
 func (a *App) SaveQuery(name, queryStr string) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1490,6 +1551,7 @@ func (a *App) SaveQuery(name, queryStr string) error {
 
 // DeleteSavedQuery removes a saved query.
 func (a *App) DeleteSavedQuery(name string) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}
@@ -1526,9 +1588,12 @@ func (a *App) ConnectPostgres(host, port, dbName, user, password, sslMode string
 		return nil, nil
 	}
 
-	a.switchStore(store, "postgres")
+	if err := a.switchStore(store, "postgres"); err != nil {
+		store.Close()
+		return nil, err
+	}
 	a.logInfo("Connected to PostgreSQL: " + database.MaskConnStr(connStr))
-	return a.getDBInfo()
+	return a.currentDBInfo()
 }
 
 // CancelPostgresConnect cancels a ConnectPostgres or CreatePostgresDatabase
@@ -1538,8 +1603,51 @@ func (a *App) CancelPostgresConnect() {
 	a.connectReq.cancelCurrent()
 }
 
-// CreatePostgresDatabase creates the 4n6time schema on a PostgreSQL database and connects to it.
-func (a *App) CreatePostgresDatabase(host, port, dbName, user, password, sslMode string) (*DBInfo, error) {
+// CheckPostgresTarget reports what the named PostgreSQL database holds, so
+// the frontend can ask before Create & Connect or Push adds 4n6time's tables
+// to a database that belongs to something else. It changes nothing.
+func (a *App) CheckPostgresTarget(host, port, dbName, user, password, sslMode string) (*database.PostgresTarget, error) {
+	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
+	if err != nil {
+		return nil, err
+	}
+	ctx, done := a.connectReq.begin()
+	defer done()
+	target, err := database.InspectPostgresTarget(ctx, connStr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		a.logError("PostgreSQL target check failed for " + database.MaskConnStr(connStr) + ": " + err.Error())
+		return nil, fmt.Errorf("checking PostgreSQL database: %w", err)
+	}
+	return &target, nil
+}
+
+// refuseOtherTables returns an error when the database at connStr holds
+// tables and no timeline, unless addToOtherTables says the examiner agreed.
+func (a *App) refuseOtherTables(ctx context.Context, action, connStr, dbName string, addToOtherTables bool) error {
+	target, err := database.InspectPostgresTarget(ctx, connStr)
+	if err != nil {
+		return err
+	}
+	if !target.SomeoneElses() {
+		return nil
+	}
+	if addToOtherTables {
+		a.logWarn(fmt.Sprintf("%s: adding 4n6time tables to %s, which already has %d other tables (examiner confirmed)",
+			action, database.MaskConnStr(connStr), target.OtherTableCount))
+		return nil
+	}
+	a.logWarn(fmt.Sprintf("%s refused: %s has %d tables and no timeline", action, database.MaskConnStr(connStr), target.OtherTableCount))
+	return target.OtherTablesError(dbName)
+}
+
+// CreatePostgresDatabase creates the 4n6time schema on a PostgreSQL database
+// and connects to it. If the database already holds tables and no timeline it
+// returns database.ErrOtherTables and changes nothing, unless
+// addToOtherTables is true.
+func (a *App) CreatePostgresDatabase(host, port, dbName, user, password, sslMode string, addToOtherTables bool) (*DBInfo, error) {
 	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
 	if err != nil {
 		return nil, err
@@ -1551,7 +1659,14 @@ func (a *App) CreatePostgresDatabase(host, port, dbName, user, password, sslMode
 	ctx, done := a.connectReq.begin()
 	defer done()
 	a.setOpenFailure(nil)
-	store, err := database.CreateStoreContext(ctx, "postgres", connStr, nil)
+	err = a.refuseOtherTables(ctx, "Create", connStr, dbName, addToOtherTables)
+	if errors.Is(err, database.ErrOtherTables) {
+		return nil, err
+	}
+	var store database.Store
+	if err == nil {
+		store, err = database.CreateStoreContext(ctx, "postgres", connStr, nil)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			a.logInfo("PostgreSQL create cancelled: " + database.MaskConnStr(connStr))
@@ -1567,14 +1682,20 @@ func (a *App) CreatePostgresDatabase(host, port, dbName, user, password, sslMode
 		return nil, nil
 	}
 
-	a.switchStore(store, "postgres")
+	if err := a.switchStore(store, "postgres"); err != nil {
+		store.Close()
+		return nil, err
+	}
 	a.logInfo("Created PostgreSQL schema and connected: " + database.MaskConnStr(connStr))
-	return a.getDBInfo()
+	return a.currentDBInfo()
 }
 
 // PushToPostgres copies all events from the currently open SQLite database to a new PostgreSQL database.
-// The SQLite database remains open after the push completes.
-func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string) (string, error) {
+// The SQLite database remains open after the push completes. If the target
+// already holds tables and no timeline it returns database.ErrOtherTables and
+// changes nothing, unless addToOtherTables is true.
+func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string, addToOtherTables bool) (string, error) {
+	defer a.useStoreLong()()
 	if a.store == nil || a.driver != "sqlite" {
 		return "", fmt.Errorf("no SQLite database is open")
 	}
@@ -1582,6 +1703,13 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 	connStr, err := postgresConnString(host, port, dbName, user, password, sslMode)
 	if err != nil {
 		return "", err
+	}
+
+	if err := a.refuseOtherTables(context.Background(), "Push", connStr, dbName, addToOtherTables); err != nil {
+		if errors.Is(err, database.ErrOtherTables) {
+			return "", err
+		}
+		return "", fmt.Errorf("checking PostgreSQL target: %w", err)
 	}
 
 	pushStart := time.Now()
@@ -1596,7 +1724,7 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 		return "", fmt.Errorf("SQLite database has no events to push")
 	}
 
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "reading", "message": fmt.Sprintf("SQLite database has %d events, connecting to PostgreSQL...", sourceCount), "count": 0, "total": 0,
 	})
 
@@ -1616,11 +1744,11 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 	// Copy the events a batch at a time: read from SQLite, written to
 	// PostgreSQL in one transaction.
 	total := int(sourceCount)
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "inserting", "message": fmt.Sprintf("Copying %d events to PostgreSQL...", total), "count": 0, "total": total,
 	})
 	pushed, err := pushEvents(a.store, pgStore, importIDMap, nil, func(count int) {
-		runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+		a.emit("import:progress", map[string]interface{}{
 			"phase": "inserting", "message": fmt.Sprintf("Inserted %d of %d events into PostgreSQL...", count, total), "count": count, "total": total,
 		})
 	})
@@ -1638,12 +1766,12 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 	}
 	inserted := pushed.Inserted
 
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "inserting", "message": fmt.Sprintf("Successfully inserted %d events into PostgreSQL", inserted), "count": inserted, "total": total,
 	})
 
 	// Copy examiner notes
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "inserting", "message": "Copying examiner notes...", "count": inserted, "total": total,
 	})
 	examNotes, err := a.store.GetExaminerNotes()
@@ -1665,7 +1793,7 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 	}
 
 	// Update PostgreSQL metadata
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "metadata", "message": "Building PostgreSQL metadata and indexes...", "count": 0, "total": 0,
 	})
 	if err := pgStore.UpdateMetadata(); err != nil {
@@ -1673,7 +1801,7 @@ func (a *App) PushToPostgres(host, port, dbName, user, password, sslMode string)
 	}
 	a.logInfo("Metadata update complete (PostgreSQL)")
 
-	runtime.EventsEmit(a.ctx, "import:progress", map[string]interface{}{
+	a.emit("import:progress", map[string]interface{}{
 		"phase": "done", "message": fmt.Sprintf("Push complete: %d events transferred to PostgreSQL", inserted), "count": inserted, "total": total,
 	})
 	a.logInfo(fmt.Sprintf("Push complete: %d events + %d notes in %s", inserted, notesInserted, time.Since(pushStart).Round(time.Millisecond)))
@@ -1768,6 +1896,7 @@ func (a *App) SetTabLimit(limit int) error {
 // SaveTabSession persists the tab session JSON to the database.
 // Passing an empty string clears any previously stored session.
 func (a *App) SaveTabSession(sessionJSON string) error {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil
 	}
@@ -1777,6 +1906,7 @@ func (a *App) SaveTabSession(sessionJSON string) error {
 // LoadTabSession retrieves the stored tab session JSON from the database.
 // Returns an empty string if no session has been saved.
 func (a *App) LoadTabSession() (string, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return "", nil
 	}
@@ -2014,20 +2144,12 @@ func (a *App) loadDatabase(path string) (*DBInfo, error) {
 		return nil, wrapped
 	}
 
-	a.switchStore(store, "sqlite")
-	a.logInfo("Database opened: " + path)
-	return a.getDBInfo()
-}
-
-// switchStore makes store the open database, closing the previous one. Open,
-// connect, and create paths call it only after the new store opened, so a
-// failed open never leaves the app with no database.
-func (a *App) switchStore(store database.Store, driver string) {
-	if a.store != nil && a.store != store {
-		a.CloseDatabase()
+	if err := a.switchStore(store, "sqlite"); err != nil {
+		store.Close()
+		return nil, err
 	}
-	a.store = store
-	a.driver = driver
+	a.logInfo("Database opened: " + path)
+	return a.currentDBInfo()
 }
 
 func (a *App) getDBInfo() (*DBInfo, error) {

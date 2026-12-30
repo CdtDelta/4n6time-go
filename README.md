@@ -234,6 +234,9 @@ The datetime column is second precision, like every other format. The full-preci
    - **Reset** (under SSL Mode) restores every field to its starting value. The password is cleared whenever the dialog closes
 4. When connected to PostgreSQL, importing a timeline file writes directly to the server (no local file needed)
 5. To push an existing SQLite database to PostgreSQL, open the SQLite database first, then click the **Push to PostgreSQL** button in the toolbar
+6. **Create & Connect** and **Push to PostgreSQL** check the database first. If it already has tables and none of them is a 4n6time timeline, the dialog names a few of them and asks before adding anything; **Go back** leaves the database untouched. An empty database, or one that is already a 4n6time database, is not asked about
+
+The open database cannot be closed or replaced while an import, an export, a push or a column upgrade is using it: Close, Open and Connect say the database is busy, and work again once it finishes. A running grid or chart query is stopped instead.
 
 ### Large cases on PostgreSQL
 

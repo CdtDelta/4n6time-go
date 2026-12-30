@@ -55,6 +55,7 @@ type RecountResult struct {
 // rebuild window described at database.StatEventCount. The old and new values
 // are logged at INFO.
 func (a *App) RecountEvents() (*RecountResult, error) {
+	defer a.useStoreLong()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}

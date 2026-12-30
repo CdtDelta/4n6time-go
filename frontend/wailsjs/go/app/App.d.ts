@@ -17,13 +17,15 @@ export function BulkUpdateColor(arg1:Array<number>,arg2:string):Promise<Array<da
 
 export function CancelPostgresConnect():Promise<void>;
 
+export function CheckPostgresTarget(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<database.PostgresTarget>;
+
 export function CheckPushTargetOffset(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<boolean>;
 
 export function CloseDatabase():Promise<void>;
 
 export function ConnectPostgres(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<app.DBInfo>;
 
-export function CreatePostgresDatabase(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<app.DBInfo>;
+export function CreatePostgresDatabase(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<app.DBInfo>;
 
 export function DeleteExaminerNote(arg1:number):Promise<void>;
 
@@ -87,7 +89,7 @@ export function NeedsOffsetUpgrade():Promise<boolean>;
 
 export function OpenDatabase():Promise<app.DBInfo>;
 
-export function PushToPostgres(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<string>;
+export function PushToPostgres(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<string>;
 
 export function QueryEvents(arg1:app.QueryRequest):Promise<app.QueryResponse>;
 

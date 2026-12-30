@@ -273,6 +273,22 @@ export namespace database {
 	        this.color = source["color"];
 	    }
 	}
+	export class PostgresTarget {
+	    hasTimeline: boolean;
+	    otherTableCount: number;
+	    otherTables: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PostgresTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasTimeline = source["hasTimeline"];
+	        this.otherTableCount = source["otherTableCount"];
+	        this.otherTables = source["otherTables"];
+	    }
+	}
 	export class SavedQuery {
 	    Name: string;
 	    Query: string;

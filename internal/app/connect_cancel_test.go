@@ -104,7 +104,7 @@ func TestConnectCancel(t *testing.T) {
 			return app.ConnectPostgres(ccBlackhole, "5432", "db", "user", "pw", "disable")
 		},
 		"create": func() (*DBInfo, error) {
-			return app.CreatePostgresDatabase(ccBlackhole, "5432", "db", "user", "pw", "disable")
+			return app.CreatePostgresDatabase(ccBlackhole, "5432", "db", "user", "pw", "disable", false)
 		},
 	}
 	for name, call := range calls {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -117,5 +118,134 @@ func TestConnectFindsTimelineThroughSearchPath(t *testing.T) {
 	}
 	if after := pfObjects(t, conn); !reflect.DeepEqual(before, after) {
 		t.Errorf("database changed:\nbefore %q\nafter  %q", before, after)
+	}
+}
+
+// pfSQLiteApp returns an App with a SQLite database of three events open.
+func pfSQLiteApp(t *testing.T) *App {
+	t.Helper()
+	store := newSQLiteForPush(t, "source.db")
+	if _, err := store.InsertEvents(ccEvents(3, "WS1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateMetadata(); err != nil {
+		t.Fatal(err)
+	}
+	return &App{store: store, driver: "sqlite"}
+}
+
+// TestCreateAndPushAskBeforeAddingToOtherDatabase checks that Create &
+// Connect and Push leave a database with another program's tables untouched
+// unless told to go ahead, and need no such word for an empty database.
+func TestCreateAndPushAskBeforeAddingToOtherDatabase(t *testing.T) {
+	const otherProgram = "CREATE TABLE cases (id SERIAL PRIMARY KEY, title TEXT); CREATE SCHEMA billing; CREATE TABLE billing.invoices (id INT)"
+	actions := map[string]func(app *App, connStr string, allow bool) error{
+		"create": func(app *App, connStr string, allow bool) error {
+			host, port, dbName, user, password, sslMode := ccPGParts(t, connStr)
+			_, err := app.CreatePostgresDatabase(host, port, dbName, user, password, sslMode, allow)
+			return err
+		},
+		"push": func(app *App, connStr string, allow bool) error {
+			host, port, dbName, user, password, sslMode := ccPGParts(t, connStr)
+			_, err := app.PushToPostgres(host, port, dbName, user, password, sslMode, allow)
+			return err
+		},
+	}
+	for name, act := range actions {
+		t.Run(name, func(t *testing.T) {
+			newApp := func() *App {
+				if name == "push" {
+					return pfSQLiteApp(t)
+				}
+				app := &App{}
+				t.Cleanup(func() { app.CloseDatabase() })
+				return app
+			}
+			timelineEvents := func(conn *sql.DB) int {
+				var n int
+				if err := conn.QueryRow("SELECT count(*) FROM log2timeline").Scan(&n); err != nil {
+					t.Fatalf("counting log2timeline: %v", err)
+				}
+				return n
+			}
+
+			t.Run("other program", func(t *testing.T) {
+				connStr := mxCreatePGDatabase(t)
+				conn, err := sql.Open("pgx", connStr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if _, err := conn.Exec(otherProgram); err != nil {
+					t.Fatal(err)
+				}
+				before := pfObjects(t, conn)
+
+				app := newApp()
+				host, port, dbName, user, password, sslMode := ccPGParts(t, connStr)
+				target, err := app.CheckPostgresTarget(host, port, dbName, user, password, sslMode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !target.SomeoneElses() || target.OtherTableCount != 2 ||
+					!reflect.DeepEqual(target.OtherTables, []string{"billing.invoices", "public.cases"}) {
+					t.Errorf("target = %+v, want 2 other tables and no timeline", target)
+				}
+
+				err = act(app, connStr, false)
+				if !errors.Is(err, database.ErrOtherTables) {
+					t.Fatalf("without a go-ahead: %v, want ErrOtherTables", err)
+				}
+				for _, want := range []string{"billing.invoices", "public.cases", "nothing was changed"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not name %q", err, want)
+					}
+				}
+				if after := pfObjects(t, conn); !reflect.DeepEqual(before, after) {
+					t.Fatalf("database changed without a go-ahead:\nbefore %q\nafter  %q", before, after)
+				}
+				if name == "create" && app.store != nil {
+					t.Errorf("a refused create left a database open")
+				}
+
+				if err := act(app, connStr, true); err != nil {
+					t.Fatalf("with a go-ahead: %v", err)
+				}
+				want := 0
+				if name == "push" {
+					want = 3
+				}
+				if n := timelineEvents(conn); n != want {
+					t.Errorf("log2timeline has %d events, want %d", n, want)
+				}
+				var cases int
+				if err := conn.QueryRow("SELECT count(*) FROM cases").Scan(&cases); err != nil {
+					t.Errorf("the other program's table is gone: %v", err)
+				}
+			})
+
+			t.Run("empty", func(t *testing.T) {
+				connStr := mxCreatePGDatabase(t)
+				app := newApp()
+				host, port, dbName, user, password, sslMode := ccPGParts(t, connStr)
+				target, err := app.CheckPostgresTarget(host, port, dbName, user, password, sslMode)
+				if err != nil || target.SomeoneElses() || target.HasTimeline {
+					t.Errorf("empty database: target %+v, %v", target, err)
+				}
+				if err := act(app, connStr, false); err != nil {
+					t.Fatalf("empty database: %v", err)
+				}
+				// It is a timeline now, so a second run needs no go-ahead either.
+				target, err = app.CheckPostgresTarget(host, port, dbName, user, password, sslMode)
+				if err != nil || !target.HasTimeline || target.SomeoneElses() {
+					t.Errorf("after the first run: target %+v, %v", target, err)
+				}
+				if name == "create" {
+					if err := act(app, connStr, false); err != nil {
+						t.Errorf("create on an existing timeline: %v", err)
+					}
+				}
+			})
+		})
 	}
 }

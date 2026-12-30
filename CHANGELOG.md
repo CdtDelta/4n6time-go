@@ -2,6 +2,15 @@
 
 All notable changes to 4n6time-go are documented in this file.
 
+## v0.23.1 (2026-12-30)
+
+Two safety fixes from the code review. Nothing stored changes; no reimport is needed.
+
+### Fixed
+
+- **Closing or switching the database can no longer pull it out from under a running operation.** Each call from the window used the open database with nothing to stop another call closing it, so closing, opening or connecting during a query could leave that query on a closed database. Now a close or switch stops the running grid and chart queries and waits for them to end. While an import, an export, a push or an offset column upgrade is running, Close, Open and Connect are refused with "the open database is busy" and the operation carries on; try again when it has finished.
+- **Create & Connect and Push to PostgreSQL ask before adding tables to a database that is not a 4n6time database.** Both created the 4n6time tables in whatever database was named, so a mistyped name could add them to another application's database. They now look first: if the database has tables and no timeline, the dialog names up to eight of them and offers "Add the tables anyway" or "Go back", and nothing is changed until you choose. An empty database or an existing 4n6time database is not asked about. The check is also made by the backend, so it does not depend on the dialog.
+
 ## v0.23.0 (2026-12-29)
 
 Imports, exports and Push no longer hold a whole timeline in memory, and four more EZ Tools outputs import: PECmd's Timeline file, MFTECmd $I30, SumECmd and RecentFileCacheParser. Nothing stored changes; no reimport is needed.

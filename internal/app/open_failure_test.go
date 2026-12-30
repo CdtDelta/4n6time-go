@@ -117,7 +117,7 @@ func TestOpenFailureRecordsPostgres(t *testing.T) {
 			return app.ConnectPostgres("127.0.0.1", "1", "nodb", "nouser", password, "disable")
 		},
 		openActionCreate: func() (*DBInfo, error) {
-			return app.CreatePostgresDatabase("127.0.0.1", "1", "nodb", "nouser", password, "disable")
+			return app.CreatePostgresDatabase("127.0.0.1", "1", "nodb", "nouser", password, "disable", false)
 		},
 	}
 	for action, call := range calls {
