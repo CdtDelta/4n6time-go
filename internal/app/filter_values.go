@@ -21,6 +21,7 @@ var filterPanelFields = []string{"source", "sourcetype", "type", "user", "host",
 // A field that fails is logged and left out, as the panel did when it made one
 // call per field. The call fails only when no field could be loaded.
 func (a *App) GetFilterValues(baseField, baseOp, baseValue string) (map[string][]string, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return nil, fmt.Errorf("no database open")
 	}
@@ -47,7 +48,7 @@ func (a *App) scopedFilterValues(baseField, baseOp, baseValue string) (map[strin
 	result := make(map[string][]string, len(filterPanelFields))
 	var errs []error
 	for _, f := range filterPanelFields {
-		counts, err := a.GetFilteredDistinctValues(f, baseField, baseOp, baseValue)
+		counts, err := a.filteredDistinctValues(f, baseField, baseOp, baseValue)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("loading %s values: %w", f, err))
 			continue

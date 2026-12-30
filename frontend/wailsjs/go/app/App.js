@@ -26,6 +26,10 @@ export function CancelPostgresConnect() {
   return window['go']['app']['App']['CancelPostgresConnect']();
 }
 
+export function CheckPostgresTarget(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['app']['App']['CheckPostgresTarget'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
 export function CheckPushTargetOffset(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['app']['App']['CheckPushTargetOffset'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
@@ -38,8 +42,8 @@ export function ConnectPostgres(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['app']['App']['ConnectPostgres'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
-export function CreatePostgresDatabase(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['app']['App']['CreatePostgresDatabase'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function CreatePostgresDatabase(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['app']['App']['CreatePostgresDatabase'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function DeleteExaminerNote(arg1) {
@@ -166,8 +170,8 @@ export function OpenDatabase() {
   return window['go']['app']['App']['OpenDatabase']();
 }
 
-export function PushToPostgres(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['app']['App']['PushToPostgres'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function PushToPostgres(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['app']['App']['PushToPostgres'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function QueryEvents(arg1) {

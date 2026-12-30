@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { ConnectPostgres, CreatePostgresDatabase, CancelPostgresConnect, GetOpenFailure, GetPostgresHost } from '../../wailsjs/go/app/App'
+import { ConnectPostgres, CreatePostgresDatabase, CheckPostgresTarget, CancelPostgresConnect, GetOpenFailure, GetPostgresHost } from '../../wailsjs/go/app/App'
 
 // The fields as the dialog first shows them after startup. The first open
 // then replaces the host with the default PostgreSQL hostname from Settings
@@ -44,6 +44,11 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
   // button shows its busy label; the other is disabled with its normal label.
   const [busy, setBusy] = useState(null)
   const loading = busy !== null
+  // otherTables is set when the named database holds another program's
+  // tables and no timeline: { action: 'create' | 'push', count, names }. The
+  // dialog then asks before any 4n6time table is added to it.
+  const [otherTables, setOtherTables] = useState(null)
+  const locked = loading || otherTables !== null
   const sslWarning = sslModeWarning(host, sslMode)
   // error is the main inline error line. errorDetail is the raw error text
   // shown beneath it, muted, when error holds the plain-language message.
@@ -115,7 +120,28 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
     }
   }
 
-  const handleCreate = async () => {
+  // belongsToSomethingElse checks the named database before Create & Connect
+  // or Push adds tables to it. It returns true when the action should stop
+  // here: the database has tables and no timeline, so the question is shown,
+  // or the check was cancelled (null). A failed check returns false: the
+  // action reports the connection error itself, and the backend makes the
+  // same check and refuses on its own.
+  const belongsToSomethingElse = async (action) => {
+    let target
+    try {
+      target = await CheckPostgresTarget(host, port, dbName, user, password, sslMode)
+    } catch {
+      return false
+    }
+    if (!target) return true
+    if (!target.hasTimeline && target.otherTableCount > 0) {
+      setOtherTables({ action, count: target.otherTableCount, names: target.otherTables || [] })
+      return true
+    }
+    return false
+  }
+
+  const handleCreate = async (addToOtherTables = false) => {
     if (!dbName || !user) {
       showError('Database name and username are required')
       return
@@ -123,7 +149,8 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
     setBusy('create')
     showError('')
     try {
-      const info = await CreatePostgresDatabase(host, port, dbName, user, password, sslMode)
+      if (!addToOtherTables && await belongsToSomethingElse('create')) return
+      const info = await CreatePostgresDatabase(host, port, dbName, user, password, sslMode, addToOtherTables)
       if (info) {
         // A successful connect closes the dialog; the password is not kept.
         setPassword(INITIAL_FIELDS.password)
@@ -139,13 +166,33 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
     }
   }
 
-  const handlePush = () => {
+  const handlePush = async (addToOtherTables = false) => {
     if (!dbName || !user) {
       showError('Database name and username are required')
       return
     }
+    if (!addToOtherTables) {
+      setBusy('check')
+      showError('')
+      try {
+        if (await belongsToSomethingElse('push')) return
+      } finally {
+        setBusy(null)
+      }
+    }
     // Delegate to parent; dialog closes and ImportProgress shows status
-    onPush(host, port, dbName, user, password, sslMode)
+    onPush(host, port, dbName, user, password, sslMode, addToOtherTables)
+  }
+
+  // The examiner's answer to the other-tables question.
+  const handleAddAnyway = () => {
+    const action = otherTables.action
+    setOtherTables(null)
+    if (action === 'push') {
+      handlePush(true)
+    } else {
+      handleCreate(true)
+    }
   }
 
   // Cancels the connect or create in progress. The backend returns null for
@@ -159,6 +206,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
   // In connect mode it also clears the password; the other fields are kept.
   const handleClose = () => {
     if (loading) CancelPostgresConnect().catch(() => {})
+    setOtherTables(null)
     if (mode !== 'push') setPassword(INITIAL_FIELDS.password)
     onClose()
   }
@@ -177,7 +225,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
   }
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !loading) {
+    if (e.key === 'Enter' && !locked) {
       if (mode === 'push') {
         handlePush()
       } else {
@@ -202,7 +250,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               onChange={(e) => setHost(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="localhost"
-              disabled={loading}
+              disabled={locked}
             />
           </div>
           <div className="pg-field">
@@ -213,7 +261,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               onChange={(e) => setPort(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="5432"
-              disabled={loading}
+              disabled={locked}
             />
           </div>
           <div className="pg-field">
@@ -224,7 +272,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               onChange={(e) => setDbName(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="4n6time"
-              disabled={loading}
+              disabled={locked}
               autoFocus
             />
           </div>
@@ -236,7 +284,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               onChange={(e) => setUser(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="postgres"
-              disabled={loading}
+              disabled={locked}
             />
           </div>
           <div className="pg-field">
@@ -246,7 +294,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={loading}
+              disabled={locked}
             />
           </div>
           <div className="pg-field">
@@ -254,7 +302,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
             <select
               value={sslMode}
               onChange={(e) => setSslMode(e.target.value)}
-              disabled={loading}
+              disabled={locked}
             >
               <option value="disable">disable (no encryption)</option>
               <option value="prefer">prefer (encrypt if the server can)</option>
@@ -266,7 +314,7 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
           {sslWarning && <div className="pg-warning">{sslWarning}</div>}
           {mode !== 'push' && (
             <div className="pg-reset-row">
-              <button type="button" className="pg-reset" onClick={handleReset} disabled={loading}>
+              <button type="button" className="pg-reset" onClick={handleReset} disabled={locked}>
                 Reset
               </button>
             </div>
@@ -277,27 +325,47 @@ function PostgresDialog({ visible, mode = 'connect', onConnect, onPush, onFailur
               {errorDetail && <div className="pg-error-detail">{errorDetail}</div>}
             </div>
           )}
-          <div className="pg-actions">
-            {mode === 'push' ? (
-              <button onClick={handlePush} disabled={loading}>
-                Push Data
+          {otherTables && (
+            <div className="pg-warning">
+              <strong>"{dbName}" is not a 4n6time database.</strong> It already
+              has {otherTables.count.toLocaleString()} {otherTables.count === 1 ? 'table' : 'tables'} from
+              something else ({otherTables.names.join(', ')}{otherTables.count > otherTables.names.length ? ', ...' : ''}).
+              {otherTables.action === 'push'
+                ? ' Pushing here adds the 4n6time tables beside them.'
+                : ' Creating here adds the 4n6time tables beside them.'}
+              {' '}Nothing has been changed yet.
+            </div>
+          )}
+          {otherTables ? (
+            <div className="pg-actions">
+              <button onClick={handleAddAnyway}>Add the tables anyway</button>
+              <button className="pg-cancel" onClick={() => setOtherTables(null)}>
+                Go back
               </button>
-            ) : (
-              <>
-                <button onClick={handleConnect} disabled={loading}>
-                  {busy === 'connect' ? 'Connecting...' : 'Connect'}
+            </div>
+          ) : (
+            <div className="pg-actions">
+              {mode === 'push' ? (
+                <button onClick={() => handlePush()} disabled={loading}>
+                  {busy === 'check' ? 'Checking...' : 'Push Data'}
                 </button>
-                <button onClick={handleCreate} disabled={loading}>
-                  {busy === 'create' ? 'Creating...' : 'Create & Connect'}
-                </button>
-              </>
-            )}
-            {/* During an attempt Cancel stops it and keeps the dialog open
-                so the settings can be corrected; otherwise it closes. */}
-            <button className="pg-cancel" onClick={loading ? handleCancelAttempt : handleClose}>
-              Cancel
-            </button>
-          </div>
+              ) : (
+                <>
+                  <button onClick={handleConnect} disabled={loading}>
+                    {busy === 'connect' ? 'Connecting...' : 'Connect'}
+                  </button>
+                  <button onClick={() => handleCreate()} disabled={loading}>
+                    {busy === 'create' ? 'Creating...' : 'Create & Connect'}
+                  </button>
+                </>
+              )}
+              {/* During an attempt Cancel stops it and keeps the dialog open
+                  so the settings can be corrected; otherwise it closes. */}
+              <button className="pg-cancel" onClick={loading ? handleCancelAttempt : handleClose}>
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

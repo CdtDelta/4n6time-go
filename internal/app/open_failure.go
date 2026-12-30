@@ -75,10 +75,7 @@ func (a *App) setOpenFailure(f *OpenFailure) {
 // stores it for GetOpenFailure. target must already be masked for
 // PostgreSQL. err is the error the method returns.
 func (a *App) recordOpenFailure(backend, action, target string, err error) {
-	stillOpen := ""
-	if a.store != nil {
-		stillOpen = a.store.Path()
-	}
+	stillOpen := a.openStorePath()
 	a.logError(fmt.Sprintf("Database %s failed: %s %s: %s", action, backend, target, err.Error()))
 	a.setOpenFailure(&OpenFailure{
 		Backend:   backend,

@@ -490,7 +490,7 @@ func ccPGParts(t *testing.T, connStr string) (host, port, dbName, user, password
 func TestSeedCreateAndConnect(t *testing.T) {
 	host, port, dbName, user, password, sslMode := ccPGParts(t, mxCreatePGDatabase(t))
 	app := &App{}
-	info, err := app.CreatePostgresDatabase(host, port, dbName, user, password, sslMode)
+	info, err := app.CreatePostgresDatabase(host, port, dbName, user, password, sslMode, false)
 	if err != nil {
 		t.Fatalf("CreatePostgresDatabase failed")
 	}

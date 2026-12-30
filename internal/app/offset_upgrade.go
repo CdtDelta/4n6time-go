@@ -12,6 +12,7 @@ import (
 // PostgreSQL database, so the answer is current even if another client
 // upgraded the database since this one connected.
 func (a *App) NeedsOffsetUpgrade() (bool, error) {
+	defer a.useStore()()
 	if a.store == nil {
 		return false, fmt.Errorf("no database open")
 	}
@@ -21,6 +22,7 @@ func (a *App) NeedsOffsetUpgrade() (bool, error) {
 // UpgradeOffsetColumn widens the open PostgreSQL database's offset column to
 // BIGINT. It can take a long time on a large table, which is locked while it runs.
 func (a *App) UpgradeOffsetColumn() error {
+	defer a.useStoreLong()()
 	if a.store == nil {
 		return fmt.Errorf("no database open")
 	}

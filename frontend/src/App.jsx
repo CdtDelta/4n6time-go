@@ -651,11 +651,11 @@ function App() {
     } catch { /* session load failure is non-fatal */ }
   }, [loadPage, handleRestoreTabSession, resetTabsForNewDatabase])
 
-  const runPushToPostgres = useCallback(async (host, port, dbName, user, password, sslMode) => {
+  const runPushToPostgres = useCallback(async (host, port, dbName, user, password, sslMode, addToOtherTables = false) => {
     setImporting(true)
     setStatus('Pushing data to PostgreSQL...')
     try {
-      const result = await PushToPostgres(host, port, dbName, user, password, sslMode)
+      const result = await PushToPostgres(host, port, dbName, user, password, sslMode, addToOtherTables)
       if (result) {
         setStatus(result)
       }
@@ -671,7 +671,7 @@ function App() {
 
   // Push to PostgreSQL: check the target's offset column first, and offer the
   // upgrade when it is still INT. A target with no schema is not flagged.
-  const handlePushToPostgres = useCallback(async (host, port, dbName, user, password, sslMode) => {
+  const handlePushToPostgres = useCallback(async (host, port, dbName, user, password, sslMode, addToOtherTables = false) => {
     setShowPushPostgres(false)
     let needsUpgrade = false
     try {
@@ -684,12 +684,12 @@ function App() {
       setOffsetPrompt({
         context: 'push',
         run: () => UpgradePushTargetOffset(host, port, dbName, user, password, sslMode),
-        proceed: () => runPushToPostgres(host, port, dbName, user, password, sslMode),
+        proceed: () => runPushToPostgres(host, port, dbName, user, password, sslMode, addToOtherTables),
         cancelled: 'Push cancelled',
       })
       return
     }
-    runPushToPostgres(host, port, dbName, user, password, sslMode)
+    runPushToPostgres(host, port, dbName, user, password, sslMode, addToOtherTables)
   }, [runPushToPostgres])
 
   const doImportCSV = useCallback(async (path, label) => {
