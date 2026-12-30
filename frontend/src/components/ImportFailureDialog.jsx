@@ -1,5 +1,5 @@
 // ImportFailureDialog reports a failed single-file import. failure is the
-// main.ImportFailure from GetLastImportFailure: the file, the error text, and
+// app.ImportFailure from GetLastImportFailure: the file, the error text, and
 // an outcome sentence (built in Go) saying what the failure left in the
 // database. The status bar still shows the error; this dialog stays until
 // dismissed, so a later grid load cannot hide it.

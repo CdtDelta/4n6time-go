@@ -1,5 +1,5 @@
 // RecountResultDialog confirms Tools > Recount Events. result is the
-// main.RecountResult: the live count now stored, and the cached value it
+// app.RecountResult: the live count now stored, and the cached value it
 // replaced (if there was one).
 export default function RecountResultDialog({ result, onClose }) {
   if (!result) return null

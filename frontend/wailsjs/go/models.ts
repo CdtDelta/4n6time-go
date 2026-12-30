@@ -1,134 +1,4 @@
-export namespace database {
-	
-	export class BulkEditRow {
-	    id: number;
-	    tag: string;
-	    color: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new BulkEditRow(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.tag = source["tag"];
-	        this.color = source["color"];
-	    }
-	}
-	export class SavedQuery {
-	    Name: string;
-	    Query: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new SavedQuery(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Name = source["Name"];
-	        this.Query = source["Query"];
-	    }
-	}
-
-}
-
-export namespace importer {
-	
-	export class UnparseableFile {
-	    relativePath: string;
-	    count: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new UnparseableFile(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.relativePath = source["relativePath"];
-	        this.count = source["count"];
-	    }
-	}
-	export class SkippedFile {
-	    relativePath: string;
-	    reason: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new SkippedFile(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.relativePath = source["relativePath"];
-	        this.reason = source["reason"];
-	    }
-	}
-	export class ToolStats {
-	    fileCount: number;
-	    eventCount: number;
-	    unparseableCount: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new ToolStats(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.fileCount = source["fileCount"];
-	        this.eventCount = source["eventCount"];
-	        this.unparseableCount = source["unparseableCount"];
-	    }
-	}
-	export class ImportSummary {
-	    perTool: Record<string, ToolStats>;
-	    skippedFiles: SkippedFile[];
-	    unparseableFiles: UnparseableFile[];
-	    totalEvents: number;
-	    totalFilesProcessed: number;
-	    directoriesWalked: number;
-	    maxDepthReached: number;
-	    toolFamilies: Record<string, string>;
-	
-	    static createFrom(source: any = {}) {
-	        return new ImportSummary(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.perTool = this.convertValues(source["perTool"], ToolStats, true);
-	        this.skippedFiles = this.convertValues(source["skippedFiles"], SkippedFile);
-	        this.unparseableFiles = this.convertValues(source["unparseableFiles"], UnparseableFile);
-	        this.totalEvents = source["totalEvents"];
-	        this.totalFilesProcessed = source["totalFilesProcessed"];
-	        this.directoriesWalked = source["directoriesWalked"];
-	        this.maxDepthReached = source["maxDepthReached"];
-	        this.toolFamilies = source["toolFamilies"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	
-	
-
-}
-
-export namespace main {
+export namespace app {
 	
 	export class DBInfo {
 	    path: string;
@@ -382,6 +252,136 @@ export namespace main {
 	        this.notesCount = source["notesCount"];
 	    }
 	}
+
+}
+
+export namespace database {
+	
+	export class BulkEditRow {
+	    id: number;
+	    tag: string;
+	    color: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BulkEditRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.tag = source["tag"];
+	        this.color = source["color"];
+	    }
+	}
+	export class SavedQuery {
+	    Name: string;
+	    Query: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedQuery(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Name = source["Name"];
+	        this.Query = source["Query"];
+	    }
+	}
+
+}
+
+export namespace importer {
+	
+	export class UnparseableFile {
+	    relativePath: string;
+	    count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UnparseableFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relativePath = source["relativePath"];
+	        this.count = source["count"];
+	    }
+	}
+	export class SkippedFile {
+	    relativePath: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SkippedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relativePath = source["relativePath"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class ToolStats {
+	    fileCount: number;
+	    eventCount: number;
+	    unparseableCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ToolStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fileCount = source["fileCount"];
+	        this.eventCount = source["eventCount"];
+	        this.unparseableCount = source["unparseableCount"];
+	    }
+	}
+	export class ImportSummary {
+	    perTool: Record<string, ToolStats>;
+	    skippedFiles: SkippedFile[];
+	    unparseableFiles: UnparseableFile[];
+	    totalEvents: number;
+	    totalFilesProcessed: number;
+	    directoriesWalked: number;
+	    maxDepthReached: number;
+	    toolFamilies: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.perTool = this.convertValues(source["perTool"], ToolStats, true);
+	        this.skippedFiles = this.convertValues(source["skippedFiles"], SkippedFile);
+	        this.unparseableFiles = this.convertValues(source["unparseableFiles"], UnparseableFile);
+	        this.totalEvents = source["totalEvents"];
+	        this.totalFilesProcessed = source["totalFilesProcessed"];
+	        this.directoriesWalked = source["directoriesWalked"];
+	        this.maxDepthReached = source["maxDepthReached"];
+	        this.toolFamilies = source["toolFamilies"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 
 }
 

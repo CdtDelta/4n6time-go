@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { GetFilterValues, GetMinMaxDate, GetFilteredMinMaxDate } from '../../wailsjs/go/main/App'
+import { GetFilterValues, GetMinMaxDate, GetFilteredMinMaxDate } from '../../wailsjs/go/app/App'
 
 const ADVANCED_MODE_TIP = 'Not applied in advanced search mode. Add conditions to your WHERE clause.'
 const OPERATORS = ['=', '!=', 'LIKE', 'NOT LIKE']

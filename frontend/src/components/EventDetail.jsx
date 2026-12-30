@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { UpdateEventFields, UpdateExaminerNoteColor } from '../../wailsjs/go/main/App'
+import { UpdateEventFields, UpdateExaminerNoteColor } from '../../wailsjs/go/app/App'
 import HighlightText from './HighlightText'
 
 // Field groups for organized display

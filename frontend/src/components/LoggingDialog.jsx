@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { EnableLogging, DisableLogging, GetLoggingStatus, SetLoggingPersist } from '../../wailsjs/go/main/App'
+import { EnableLogging, DisableLogging, GetLoggingStatus, SetLoggingPersist } from '../../wailsjs/go/app/App'
 
 function LoggingDialog({ visible, onClose }) {
   const [status, setStatus] = useState({ enabled: false, filePath: '', persist: false })

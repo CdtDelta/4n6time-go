@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GetLoggingStatus } from '../../wailsjs/go/main/App'
+import { GetLoggingStatus } from '../../wailsjs/go/app/App'
 
 const OTHER_FAMILY = 'Other'
 

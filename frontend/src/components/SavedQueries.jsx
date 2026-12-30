@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { GetSavedQueries, SaveQuery, DeleteSavedQuery } from '../../wailsjs/go/main/App'
+import { GetSavedQueries, SaveQuery, DeleteSavedQuery } from '../../wailsjs/go/app/App'
 
 function SavedQueries({ visible, onLoad, onOpenInNewTab, currentFilters, dbInfo }) {
   const [queries, setQueries] = useState([])

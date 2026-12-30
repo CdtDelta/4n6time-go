@@ -1,6 +1,6 @@
 // OpenFailureDialog explains a database open, connect, or create that failed
 // for any reason other than read-only storage (ReadOnlyDatabaseDialog covers
-// that). failure is the main.OpenFailure from GetOpenFailure: the backend
+// that). failure is the app.OpenFailure from GetOpenFailure: the backend
 // writes the plain-language message, so the wording is tested in Go.
 const TITLES = {
   open: 'Database Not Opened',

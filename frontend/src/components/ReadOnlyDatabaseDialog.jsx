@@ -1,7 +1,7 @@
 // ReadOnlyDatabaseDialog explains why a database did not open: it was created
 // by an older version of 4n6time, needs a one-time upgrade, and is on
 // read-only storage, so the upgrade could not run. failure is the
-// main.ReadOnlyOpenFailure from GetReadOnlyOpenFailure.
+// app.ReadOnlyOpenFailure from GetReadOnlyOpenFailure.
 export default function ReadOnlyDatabaseDialog({ failure, onClose }) {
   if (!failure) return null
 
