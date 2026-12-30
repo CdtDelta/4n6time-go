@@ -15,6 +15,12 @@ const (
 	SkipReasonUnrecognizedFormat = "unrecognized format"
 	SkipReasonEmptyFile          = "empty file"
 	SkipReasonParseError         = "parse error: "
+	// SkipReasonPECmdTimeline marks a PECmd Timeline file whose run times
+	// are already imported from the PECmd output beside it.
+	SkipReasonPECmdTimeline = "run times already in the PECmd output beside it"
+	// SkipReasonSumECmdClientsDetailed marks a SumECmd ClientsDetailed file
+	// whose clients are all in the Clients output beside it.
+	SkipReasonSumECmdClientsDetailed = "clients already in the SumECmd Clients output beside it"
 	// SkipReasonInsertError marks a file that parsed but whose events the
 	// database rejected (InsertEvents failed); no events from it were added.
 	SkipReasonInsertError = "insert error: "
@@ -116,6 +122,8 @@ func ImportFolderRecursive(root string, store database.Store, label string, logf
 	}
 	markUnifiedLogDuplicates(entries)
 	markMacAptDuplicates(entries)
+	markPECmdTimelineDuplicates(entries)
+	markSumECmdClientsDetailedDuplicates(entries)
 
 	skip := func(rel, reason string) {
 		summary.SkippedFiles = append(summary.SkippedFiles, SkippedFile{

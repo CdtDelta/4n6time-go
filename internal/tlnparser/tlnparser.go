@@ -8,16 +8,12 @@ import (
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
-// ReadResult contains the outcome of a TLN import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-	Format   string // "TLN" or "L2TTLN"
-}
+// ReadResult is the shared parser result. Label is "TLN" or "L2TTLN".
+type ReadResult = parsekit.Result
 
 // ValidateFile checks if a file is a valid TLN or L2TTLN file.
 // Returns an error if the file cannot be parsed.
@@ -58,6 +54,13 @@ func ValidateFile(path string) error {
 // ReadEvents reads events from a TLN or L2TTLN file.
 // Auto-detects the format based on header or field count.
 func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, sink, onProgress)
+	})
+}
+
+// Stream parses a TLN or L2TTLN file and hands its events to sink in batches.
+func Stream(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
@@ -68,7 +71,7 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 	// Increase buffer for potentially long description lines
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
-	result := &ReadResult{}
+	result := parsekit.NewWriter(sink)
 	lineNum := 0
 	fieldCount := 0
 	hasHeader := false
@@ -84,13 +87,13 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		// Detect format from first line
 		if fieldCount == 0 {
 			if line == "Time|Source|Host|User|Description|TZ|Notes" {
-				result.Format = "L2TTLN"
+				result.Label = "L2TTLN"
 				fieldCount = 7
 				hasHeader = true
 				continue
 			}
 			if line == "Time|Source|Host|User|Description" {
-				result.Format = "TLN"
+				result.Label = "TLN"
 				fieldCount = 5
 				hasHeader = true
 				continue
@@ -99,10 +102,10 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 			// No header, detect from field count
 			parts := strings.Split(line, "|")
 			if len(parts) == 7 {
-				result.Format = "L2TTLN"
+				result.Label = "L2TTLN"
 				fieldCount = 7
 			} else if len(parts) == 5 {
-				result.Format = "TLN"
+				result.Label = "TLN"
 				fieldCount = 5
 			} else {
 				return nil, fmt.Errorf("line %d: expected 5 or 7 pipe-delimited fields, got %d", lineNum, len(parts))
@@ -129,8 +132,9 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 			continue
 		}
 
-		result.Events = append(result.Events, event)
-		result.Count++
+		if err := result.Add(event); err != nil {
+			return nil, err
+		}
 
 		if onProgress != nil && result.Count%10000 == 0 {
 			onProgress(result.Count)
@@ -141,7 +145,7 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		return nil, fmt.Errorf("reading file: %w", err)
 	}
 
-	return result, nil
+	return result.Finish()
 }
 
 // parseTLNLine parses a single TLN or L2TTLN line into an Event.
@@ -190,7 +194,7 @@ func parseTLNLine(parts []string, fieldCount int) (*model.Event, error) {
 	if len(descParts) >= 2 {
 		tsDesc := strings.TrimSpace(descParts[1])
 		e.Type = tsDesc
-		e.MACB = mapTimestampDescToMACB(tsDesc)
+		e.MACB = parsekit.FileTimeMACB.Map(tsDesc)
 		if len(descParts) == 3 {
 			e.Desc = strings.TrimSpace(descParts[2])
 		}
@@ -223,28 +227,4 @@ func parseTLNLine(parts []string, fieldCount int) (*model.Event, error) {
 	}
 
 	return e, nil
-}
-
-// mapTimestampDescToMACB maps a timestamp description to MACB notation.
-func mapTimestampDescToMACB(tsDesc string) string {
-	lower := strings.ToLower(tsDesc)
-	macb := [4]byte{'.', '.', '.', '.'}
-
-	if strings.Contains(lower, "modification") || strings.Contains(lower, "modified") ||
-		strings.Contains(lower, "written") {
-		macb[0] = 'M'
-	}
-	if strings.Contains(lower, "access") {
-		macb[1] = 'A'
-	}
-	if strings.Contains(lower, "change") || strings.Contains(lower, "metadata") ||
-		strings.Contains(lower, "entry") || strings.Contains(lower, "mft") {
-		macb[2] = 'C'
-	}
-	if strings.Contains(lower, "creation") || strings.Contains(lower, "birth") ||
-		strings.Contains(lower, "created") {
-		macb[3] = 'B'
-	}
-
-	return string(macb[:])
 }

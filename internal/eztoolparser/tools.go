@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
 // toolDef is everything the parser knows about one EZ Tools CSV format.
@@ -29,6 +30,10 @@ type toolDef struct {
 
 	// macb overrides deriveMACB for the named timestamp columns.
 	macb map[string]string
+
+	// parse reads the named timestamp columns in a layout only this tool
+	// writes, instead of normalizeDatetime.
+	parse map[string]func(string) (string, timeparse.Kind)
 
 	// mapFields sets the event fields that come from the row: source,
 	// sourcetype, desc, filename, format, and so on. The caller sets
@@ -69,6 +74,19 @@ var tools = []*toolDef{
 		extra: []string{"Hash", "RunCount", "Size", "Version", "Volume0Name", "Volume0Serial",
 			"Directories", "FilesLoaded"},
 		mapped: []string{"ExecutableName", "SourceFilename"},
+	},
+	// PECmd's second file, *_Timeline.csv: every run time of the main
+	// output as one row each. Its two columns are the whole header.
+	{
+		name: ToolPECmdTimeline,
+		detect: func(has map[string]bool, _ string) bool {
+			return len(has) == 2 && has["RunTime"] && has["ExecutableName"]
+		},
+		timestamps: []string{"RunTime"},
+		// The same notation the main output's LastRun gets.
+		macb:      map[string]string{"RunTime": deriveMACB("LastRun")},
+		mapFields: mapPECmdTimeline,
+		mapped:    []string{"ExecutableName"},
 	},
 	// JLECmd comes before LECmd: its CSVs also hold the LECmd signature
 	// columns.
@@ -287,6 +305,117 @@ var tools = []*toolDef{
 			return has["Hash"] && has["OwnerSid"] && has["GroupSid"] && has["SaclAceCount"]
 		},
 	},
+	// MFTECmd $I30 (directory index entries, slack included). Its timestamps
+	// are those of the $FILE_NAME copy kept in the index.
+	{
+		name: ToolMFTECmdI30,
+		detect: func(has map[string]bool, _ string) bool {
+			return has["FromSlack"] && has["SelfMftEntry"] && has["ParentMftEntry"] && has["RecordModifiedOn"]
+		},
+		timestamps: []string{"CreatedOn", "ContentModifiedOn", "RecordModifiedOn", "LastAccessedOn"},
+		macb: map[string]string{
+			"CreatedOn":         "...B",
+			"ContentModifiedOn": "M...",
+			"RecordModifiedOn":  "..C.",
+			"LastAccessedOn":    ".A..",
+		},
+		mapFields: mapMFTECmdI30,
+		extra: []string{"SelfMftEntry", "SelfMftSequence", "ParentMftEntry", "ParentMftSequence",
+			"Flags", "NameType", "FromSlack", "Offset", "LogicalSize", "PhysicalSize", "SourceFile"},
+		mapped: []string{"FileName", "ParentPath"},
+	},
+	// SumECmd (User Access Logging). ClientsDetailed is Clients with one row
+	// per day of activity, so it comes first: its columns are a superset.
+	// Date has no time and stays in the extra field, as DriverVerDate does.
+	{
+		name: ToolSumECmdClientsDetailed,
+		detect: func(has map[string]bool, _ string) bool {
+			return sumClients(has) && has["DayNumber"]
+		},
+		timestamps: sumClientsTimestamps,
+		macb:       sumClientsMACB,
+		mapFields:  mapSumECmdClients,
+		extra:      []string{"Date", "Count", "DayNumber", "IpAddress", "TotalAccesses", "RoleGuid", "TenantId"},
+		mapped:     sumClientsMapped,
+	},
+	{
+		name: ToolSumECmdClients,
+		detect: func(has map[string]bool, _ string) bool {
+			return sumClients(has) && !has["DayNumber"]
+		},
+		timestamps: sumClientsTimestamps,
+		macb:       sumClientsMACB,
+		mapFields:  mapSumECmdClients,
+		extra:      []string{"IpAddress", "TotalAccesses", "RoleGuid", "TenantId"},
+		mapped:     sumClientsMapped,
+	},
+	{
+		name: ToolSumECmdDnsInfo,
+		detect: func(has map[string]bool, _ string) bool {
+			return has["HostName"] && has["Address"] && has["LastSeen"] && has["SourceDirectory"]
+		},
+		timestamps: []string{"LastSeen"},
+		mapFields:  mapSumECmdDnsInfo,
+		extra:      []string{"Address"},
+		mapped:     []string{"HostName", "SourceFile"},
+	},
+	{
+		name: ToolSumECmdRoleAccesses,
+		detect: func(has map[string]bool, _ string) bool {
+			return has["RoleGuid"] && has["RoleDescription"] && has["FirstSeen"] && has["LastSeen"]
+		},
+		timestamps: []string{"FirstSeen", "LastSeen"},
+		mapFields:  mapSumECmdRoleAccesses,
+		extra:      []string{"RoleGuid"},
+		mapped:     []string{"RoleDescription", "SourceFile"},
+	},
+	// OsLastBootUpTime is a WMI timestamp, local time with an offset in
+	// minutes; no other EZ Tools column is written that way.
+	{
+		name: ToolSumECmdSystemIdentInfo,
+		detect: func(has map[string]bool, _ string) bool {
+			return has["CreationTime"] && has["OsLastBootUpTime"] && has["SystemDnsHostName"] && has["OsBuild"]
+		},
+		timestamps: []string{"CreationTime", "OsLastBootUpTime"},
+		macb:       map[string]string{"CreationTime": "....", "OsLastBootUpTime": "...."},
+		parse:      map[string]func(string) (string, timeparse.Kind){"OsLastBootUpTime": normalizeWMIDatetime},
+		mapFields:  mapSumECmdSystemIdentInfo,
+		extra: []string{"OsMajor", "OsMinor", "OsBuild", "OsSerialNumber", "SystemSerialNumber",
+			"SystemSmbiosUuid", "OsCurrentTimeZone"},
+		mapped: []string{"SystemDnsHostName", "SystemDomainName", "SystemManufacturer", "SystemProductName"},
+	},
+	// SumECmd RoleInfos (role names) and ChainedDbInfo (which database holds
+	// which year) are lookup tables with no timestamp columns. Their short
+	// headers are matched whole.
+	{
+		name: ToolSumECmdRoleInfos,
+		detect: func(has map[string]bool, _ string) bool {
+			return len(has) == 4 && has["RoleGuid"] && has["RoleName"] && has["ProductName"] && has["SourceDirectory"]
+		},
+	},
+	{
+		name: ToolSumECmdChainedDbInfo,
+		detect: func(has map[string]bool, _ string) bool {
+			return len(has) == 3 && has["Year"] && has["FileName"] && has["SourceDirectory"]
+		},
+	},
+	// RecentFileCacheParser (RecentFileCache.bcf, Windows 7). The cache holds
+	// program paths and no time for any of them; the only times in the file
+	// are the cache file's own, the same on every row. Each program is one
+	// event at the cache's last write, the latest moment it can have been
+	// added. The created time and the accessed time (in practice when the
+	// tool ran) stay in the extra field. The five columns are the whole header.
+	{
+		name: ToolRecentFileCacheParser,
+		detect: func(has map[string]bool, _ string) bool {
+			return len(has) == 5 && has["SourceFile"] && has["SourceCreated"] && has["SourceModified"] &&
+				has["SourceAccessed"] && has["Filename"]
+		},
+		timestamps: []string{"SourceModified"},
+		mapFields:  mapRecentFileCacheParser,
+		extra:      []string{"SourceCreated", "SourceAccessed"},
+		mapped:     []string{"Filename", "SourceFile"},
+	},
 	// MFTECmd $J (USN journal): UpdateTimestamp is the unique discriminant.
 	{
 		name: ToolMFTECmdJ,
@@ -410,6 +539,18 @@ var amcacheFileEntriesExtra = []string{"SHA1", "ApplicationName", "ProgramId", "
 func amcacheKeyed(has map[string]bool) bool {
 	return has["KeyName"] && has["KeyLastWriteTimestamp"]
 }
+
+// sumClients is the columns both SumECmd Clients outputs have.
+func sumClients(has map[string]bool) bool {
+	return has["RoleGuid"] && has["AuthenticatedUserName"] && has["InsertDate"] && has["LastAccess"] && has["IpAddress"]
+}
+
+var (
+	sumClientsTimestamps = []string{"InsertDate", "LastAccess"}
+	// InsertDate is the client's first access in that database's year.
+	sumClientsMACB   = map[string]string{"InsertDate": "....", "LastAccess": ".A.."}
+	sumClientsMapped = []string{"AuthenticatedUserName", "ClientName", "RoleDescription", "SourceFile"}
+)
 
 // srumBase is the columns every SrumECmd table has.
 func srumBase(has map[string]bool) bool {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,9 @@ func (m *mockStore) UpdateEvent(_ int64, _ map[string]interface{}) error  { retu
 func (m *mockStore) ToggleBookmark(_ int64) (int64, error)                { return 0, nil }
 func (m *mockStore) ExecuteQuery(_ string, _ []interface{}) ([]*model.Event, error) {
 	return nil, nil
+}
+func (m *mockStore) StreamQuery(_ context.Context, _ string, _ []interface{}, _ func(*model.Event) error) error {
+	return nil
 }
 func (m *mockStore) ExecuteCountQuery(_ string, _ []interface{}) (int64, error) {
 	return 0, nil
@@ -420,5 +424,100 @@ func TestImportFolderRecursiveWxTCmdPackageIDsSkipped(t *testing.T) {
 	if !found {
 		t.Errorf("expected PackageIDs file in SkippedFiles with 'no timestamp columns'; got: %v",
 			summary.SkippedFiles)
+	}
+}
+
+const minimalPECmdCSV = "SourceFilename,SourceCreated,SourceModified,SourceAccessed,ExecutableName,Hash,Size,Version,RunCount,LastRun,PreviousRun0\n" +
+	".\\Prefetch\\APP.EXE-2F3BB849.pf,2026-02-21 12:11:16,2026-02-21 12:11:16,2026-03-20 20:42:31,APP.EXE,2F3BB849,87618,,2,2026-02-21 12:11:16,2026-02-19 19:30:33\n"
+
+const minimalPECmdTimelineCSV = "RunTime,ExecutableName\n" +
+	"2026-02-21 12:11:16,\\VOLUME{01d8aaf2f5119fed-d0f51bf2}\\PROGRAM FILES\\APP\\APP.EXE\n" +
+	"2026-02-19 19:30:33,\\VOLUME{01d8aaf2f5119fed-d0f51bf2}\\PROGRAM FILES\\APP\\APP.EXE\n"
+
+// PECmd writes a Timeline file beside its output that repeats every run
+// time. Folder import takes the output and skips the Timeline, but imports a
+// Timeline that has no output beside it.
+func TestImportFolderRecursivePECmdTimeline(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pair/20260320204231_PECmd_Output.csv", minimalPECmdCSV)
+	write("pair/20260320204231_PECmd_Output_Timeline.csv", minimalPECmdTimelineCSV)
+	write("alone/20260101000000_PECmd_Output_Timeline.csv", minimalPECmdTimelineCSV)
+
+	store := openTestStore(t)
+	summary, err := ImportFolderRecursive(root, store, "", nil, nil)
+	if err != nil {
+		t.Fatalf("ImportFolderRecursive: %v", err)
+	}
+	var skipped []string
+	for _, s := range summary.SkippedFiles {
+		skipped = append(skipped, filepath.ToSlash(s.RelativePath)+": "+s.Reason)
+	}
+	want := []string{"pair/20260320204231_PECmd_Output_Timeline.csv: " + SkipReasonPECmdTimeline}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped = %v, want %v", skipped, want)
+	}
+	runs, err := store.CountEvents("type IN ('LastRun', 'PreviousRun0')", nil)
+	if err != nil || runs != 2 {
+		t.Errorf("%d run events from the PECmd output (%v), want 2", runs, err)
+	}
+	timeline, err := store.CountEvents("type = 'RunTime'", nil)
+	if err != nil || timeline != 2 {
+		t.Errorf("%d Timeline events (%v), want 2 from the file with no output beside it", timeline, err)
+	}
+}
+
+const minimalSumClientsCSV = "RoleGuid,RoleDescription,AuthenticatedUserName,TotalAccesses,InsertDate,LastAccess,IpAddress,ClientName,TenantId,SourceFile,SourceDirectory\n" +
+	"ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n"
+
+const minimalSumClientsDetailedCSV = "Date,Count,DayNumber,RoleGuid,RoleDescription,AuthenticatedUserName,TotalAccesses,InsertDate,LastAccess,IpAddress,ClientName,TenantId,SourceFile,SourceDirectory\n" +
+	"2024-01-01,1330,1,ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n" +
+	"2024-01-02,1214,2,ad495fc3,Active Directory Domain Services,branchoffice\\desktop-001$,2900,2024-01-01 00:05:25,2024-02-09 22:40:45,10.44.24.1,,c734fe2b,Current.mdb,D:\\Sum\\\n"
+
+// SumECmd's ClientsDetailed repeats every Clients row once per day. Folder
+// import takes Clients and skips ClientsDetailed, but imports a
+// ClientsDetailed that has no Clients beside it.
+func TestImportFolderRecursiveSumECmdClientsDetailed(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pair/20261229171916_SumECmd_DETAIL_Clients_Output.csv", minimalSumClientsCSV)
+	write("pair/20261229171916_SumECmd_DETAIL_ClientsDetailed_Output.csv", minimalSumClientsDetailedCSV)
+	write("alone/20260101000000_SumECmd_DETAIL_ClientsDetailed_Output.csv", minimalSumClientsDetailedCSV)
+
+	store := openTestStore(t)
+	summary, err := ImportFolderRecursive(root, store, "", nil, nil)
+	if err != nil {
+		t.Fatalf("ImportFolderRecursive: %v", err)
+	}
+	var skipped []string
+	for _, s := range summary.SkippedFiles {
+		skipped = append(skipped, filepath.ToSlash(s.RelativePath)+": "+s.Reason)
+	}
+	want := []string{"pair/20261229171916_SumECmd_DETAIL_ClientsDetailed_Output.csv: " + SkipReasonSumECmdClientsDetailed}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped = %v, want %v", skipped, want)
+	}
+	// 2 from Clients, 4 from the two rows of the ClientsDetailed found alone.
+	n, err := store.CountEvents("sourcetype = 'SUM Client Access'", nil)
+	if err != nil || n != 6 {
+		t.Errorf("%d SUM client events (%v), want 6", n, err)
 	}
 }

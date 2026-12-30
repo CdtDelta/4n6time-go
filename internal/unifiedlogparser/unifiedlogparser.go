@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/textutil"
 )
 
@@ -76,14 +77,9 @@ var requiredCSVColumns = []string{
 	colTimestamp, colEventType, colLogType, colProcess, colMessage, colRawMessage, colBootUUID,
 }
 
-// ReadResult contains the outcome of a Unified Log import.
-type ReadResult struct {
-	Events []*model.Event
-	Count  int
-	// Excluded counts records skipped because they had no usable timestamp
-	// or could not be decoded.
-	Excluded int
-}
+// ReadResult is the shared parser result. Excluded counts records skipped
+// because they had no usable timestamp or could not be decoded.
+type ReadResult = parsekit.Result
 
 // record is the format-neutral form of one Unified Log entry. Both the CSV
 // and JSONL readers decode into it, so event mapping and fingerprinting are
@@ -153,13 +149,11 @@ func (r *record) extra() string {
 		{"message_flags", strings.Join(r.messageFlags, ",")},
 		{"evidence", r.evidence},
 	}
-	var parts []string
+	var x parsekit.Extra
 	for _, p := range pairs {
-		if p.val != "" {
-			parts = append(parts, p.key+": "+p.val)
-		}
+		x.Add(p.key, p.val)
 	}
-	return strings.Join(parts, "; ")
+	return x.String()
 }
 
 // fingerprint identifies the log data a record came from. Boot UUID alone is
@@ -174,15 +168,6 @@ func (r *record) fingerprint() string {
 }
 
 // --- CSV ---
-
-// newCSVReader returns a reader configured for unifiedlog_iterator CSV,
-// whose Message fields often span lines inside quotes.
-func newCSVReader(r io.Reader) *csv.Reader {
-	reader := csv.NewReader(textutil.NewBOMStrippingReader(r))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
-	return reader
-}
 
 // readCSVHeader reads and normalizes the header row, returning a column
 // index keyed by name.
@@ -216,7 +201,7 @@ func DetectCSV(path string) (bool, error) {
 	}
 	defer f.Close()
 
-	colIndex, err := readCSVHeader(newCSVReader(f))
+	colIndex, err := readCSVHeader(parsekit.NewCSVReader(f))
 	if err != nil {
 		return false, err
 	}
@@ -284,7 +269,7 @@ func eachCSVRecord(path string, fn func(*record) bool) (int, error) {
 	}
 	defer f.Close()
 
-	reader := newCSVReader(f)
+	reader := parsekit.NewCSVReader(f)
 	colIndex, err := readCSVHeader(reader)
 	if err != nil {
 		return 0, err
@@ -318,7 +303,14 @@ func eachCSVRecord(path string, fn func(*record) bool) (int, error) {
 // ReadCSV parses a unifiedlog_iterator CSV file. onProgress, if non-nil, is
 // called every 10,000 events.
 func ReadCSV(path string, onProgress func(int)) (*ReadResult, error) {
-	return read(path, eachCSVRecord, onProgress)
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return StreamCSV(path, sink, onProgress)
+	})
+}
+
+// StreamCSV is ReadCSV with the events handed to sink in batches.
+func StreamCSV(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
+	return read(path, eachCSVRecord, sink, onProgress)
 }
 
 // FingerprintCSV returns the fingerprint of the first usable record in a
@@ -479,7 +471,14 @@ func eachJSONLRecord(path string, fn func(*record) bool) (int, error) {
 // ReadJSONL parses a unifiedlog_iterator JSONL file. onProgress, if non-nil,
 // is called every 10,000 events.
 func ReadJSONL(path string, onProgress func(int)) (*ReadResult, error) {
-	return read(path, eachJSONLRecord, onProgress)
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return StreamJSONL(path, sink, onProgress)
+	})
+}
+
+// StreamJSONL is ReadJSONL with the events handed to sink in batches.
+func StreamJSONL(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
+	return read(path, eachJSONLRecord, sink, onProgress)
 }
 
 // FingerprintJSONL returns the fingerprint of the first usable record in a
@@ -492,11 +491,12 @@ func FingerprintJSONL(path string) (string, error) {
 
 type recordIterator func(path string, fn func(*record) bool) (int, error)
 
-func read(path string, each recordIterator, onProgress func(int)) (*ReadResult, error) {
-	result := &ReadResult{}
+func read(path string, each recordIterator, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
+	result := parsekit.NewWriter(sink)
 	excluded, err := each(path, func(rec *record) bool {
-		result.Events = append(result.Events, rec.toEvent())
-		result.Count++
+		if result.Add(rec.toEvent()) != nil {
+			return false
+		}
 		if onProgress != nil && result.Count%progressInterval == 0 {
 			onProgress(result.Count)
 		}
@@ -506,7 +506,7 @@ func read(path string, each recordIterator, onProgress func(int)) (*ReadResult, 
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
+	return result.Finish()
 }
 
 func firstFingerprint(path string, each recordIterator) (string, error) {

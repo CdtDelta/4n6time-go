@@ -55,6 +55,10 @@ type Store interface {
 	// Whether examiner notes appear is decided by the SQL alone: Build reads
 	// log2timeline only, and BuildCombined reads evidence UNION ALL notes.
 	ExecuteQuery(sql string, args []interface{}) ([]*model.Event, error)
+	// StreamQuery runs the same SQL and calls fn for each row as it is read,
+	// so an export or a push never holds the whole result. A non-nil error
+	// from fn stops the read and is returned.
+	StreamQuery(ctx context.Context, sql string, args []interface{}, fn func(*model.Event) error) error
 	ExecuteCountQuery(sql string, args []interface{}) (int64, error)
 	// The Context variants run under ctx, so a superseded grid load or count
 	// stops when ctx is cancelled: SQLite interrupts the statement, and

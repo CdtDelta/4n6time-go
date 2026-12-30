@@ -521,63 +521,11 @@ func (db *PostgresStore) InsertEvent(e *model.Event) error {
 // transaction. The onProgress callback is called every 10,000 events with the current count.
 // Pass nil for onProgress if you don't need progress updates.
 //
-// A batch goes in with COPY (see copyEvents). If COPY fails before its
-// commit, nothing was written, and the batch is inserted one row at a time
-// instead, which either succeeds or names the event and the column that failed.
+// A batch goes in with COPY. If COPY fails, nothing of it was written, and
+// the batch is inserted one row at a time instead, which either succeeds or
+// names the event and the column that failed.
 func (db *PostgresStore) InsertEvents(events []*model.Event, onProgress func(count int)) (int, error) {
-	if len(events) >= pgCopyMinRows {
-		n, err := db.copyEvents(events, onProgress)
-		if err == nil {
-			return n, nil
-		}
-		var commitErr *copyCommitError
-		if errors.As(err, &commitErr) {
-			return 0, err
-		}
-		if PGCopyFallbackHook != nil {
-			PGCopyFallbackHook(err)
-		}
-	}
-	return db.insertEventsByRow(events, onProgress)
-}
-
-// insertEventsByRow inserts events with one prepared INSERT per row.
-func (db *PostgresStore) insertEventsByRow(events []*model.Event, onProgress func(count int)) (int, error) {
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(db.dialect.InsertEventSQL())
-	if err != nil {
-		return 0, fmt.Errorf("preparing insert statement: %w", err)
-	}
-	defer stmt.Close()
-
-	inserted := 0
-	for _, e := range events {
-		args := pgInsertEventArgs(e)
-		if _, err := stmt.Exec(args...); err != nil {
-			return inserted, wrapInsertError(err, inserted+1, args)
-		}
-		inserted++
-		if onProgress != nil && inserted%10000 == 0 {
-			onProgress(inserted)
-		}
-	}
-
-	// Same transaction as the rows: a failed import never changes the count,
-	// and concurrent imports add up under the row lock.
-	if err := incrementStat(tx, db.dialect, StatEventCount, inserted); err != nil {
-		return inserted, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return inserted, fmt.Errorf("committing transaction: %w", err)
-	}
-
-	return inserted, nil
+	return insertAll(db, events, onProgress)
 }
 
 // QueryEvents runs a SQL query and returns the matching events.
@@ -950,6 +898,16 @@ func (db *PostgresStore) ExecuteQueryContext(ctx context.Context, sqlStr string,
 	return pgScanFieldsOrderEvents(rows)
 }
 
+// StreamQuery is ExecuteQueryContext with each row handed to fn as it is read.
+func (db *PostgresStore) StreamQuery(ctx context.Context, sqlStr string, args []interface{}, fn func(*model.Event) error) error {
+	rows, err := db.conn.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return fmt.Errorf("executing query: %w", err)
+	}
+	defer rows.Close()
+	return scanFieldsOrderEach(rows, fn)
+}
+
 // ExecuteCountQuery runs a pre-built COUNT query and returns the result.
 func (db *PostgresStore) ExecuteCountQuery(sqlStr string, args []interface{}) (int64, error) {
 	return db.ExecuteCountQueryContext(context.Background(), sqlStr, args)
@@ -1123,6 +1081,20 @@ func pgScanEvents(rows *sql.Rows) ([]*model.Event, error) {
 //	import_id
 func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 	var events []*model.Event
+	err := scanFieldsOrderEach(rows, func(e *model.Event) error {
+		events = append(events, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// scanFieldsOrderEach is pgScanFieldsOrderEvents a row at a time: it calls fn
+// for each row and stops at the first error, so a result of any size can be
+// read without holding it in memory.
+func scanFieldsOrderEach(rows *sql.Rows, fn func(*model.Event) error) error {
 	for rows.Next() {
 		var (
 			id                                                int64
@@ -1146,7 +1118,7 @@ func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 			&bookmark, &importID,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("scanning event row: %w", err)
+			return fmt.Errorf("scanning event row: %w", err)
 		}
 
 		e := &model.Event{
@@ -1183,7 +1155,9 @@ func pgScanFieldsOrderEvents(rows *sql.Rows) ([]*model.Event, error) {
 			Bookmark:       bookmark.Int64,
 			ImportID:       importID.Int64,
 		}
-		events = append(events, e)
+		if err := fn(e); err != nil {
+			return err
+		}
 	}
-	return events, rows.Err()
+	return rows.Err()
 }

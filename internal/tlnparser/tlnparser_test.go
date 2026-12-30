@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 )
 
 func writeTempFile(t *testing.T, content string) string {
@@ -78,8 +80,8 @@ func TestReadEvents_TLNWithHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Format != "TLN" {
-		t.Errorf("format = %q, want TLN", result.Format)
+	if result.Label != "TLN" {
+		t.Errorf("format = %q, want TLN", result.Label)
 	}
 	if result.Count != 1 {
 		t.Fatalf("count = %d, want 1", result.Count)
@@ -120,8 +122,8 @@ func TestReadEvents_TLNWithoutHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Format != "TLN" {
-		t.Errorf("format = %q, want TLN", result.Format)
+	if result.Label != "TLN" {
+		t.Errorf("format = %q, want TLN", result.Label)
 	}
 	if result.Count != 1 {
 		t.Fatalf("count = %d, want 1", result.Count)
@@ -139,8 +141,8 @@ func TestReadEvents_L2TTLNWithHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Format != "L2TTLN" {
-		t.Errorf("format = %q, want L2TTLN", result.Format)
+	if result.Label != "L2TTLN" {
+		t.Errorf("format = %q, want L2TTLN", result.Label)
 	}
 	if result.Count != 1 {
 		t.Fatalf("count = %d, want 1", result.Count)
@@ -314,9 +316,9 @@ func TestMapTimestampDescToMACB(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := mapTimestampDescToMACB(tt.desc)
+		got := parsekit.FileTimeMACB.Map(tt.desc)
 		if got != tt.want {
-			t.Errorf("mapTimestampDescToMACB(%q) = %q, want %q", tt.desc, got, tt.want)
+			t.Errorf("parsekit.FileTimeMACB.Map(%q) = %q, want %q", tt.desc, got, tt.want)
 		}
 	}
 }

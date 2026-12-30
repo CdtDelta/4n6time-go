@@ -64,49 +64,111 @@ func formulaSafeCell(s string) (string, bool) {
 }
 
 // writeExportCSV writes events in export format (see exportColumns).
-// importFiles maps an import ID to the source filename; events with ImportID
-// 0, or with an ID missing from the map, get an empty import_file. The raw
-// import ID is not exported. It returns the number of cells that were
-// prefixed to make them formula-safe, which is 0 when opts.FormulaSafe is off.
+// Cells that would run as a formula in a spreadsheet are prefixed when
+// opts.FormulaSafe is set; the count of prefixed cells is returned.
 func writeExportCSV(path string, events []*model.Event, importFiles map[int64]string, opts exportOptions) (int, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	w, err := newExportWriter(path, importFiles, opts)
 	if err != nil {
-		return 0, fmt.Errorf("creating file: %w", err)
+		return 0, err
 	}
-	defer f.Close()
-
-	cols := exportColumns()
-	writer := csv.NewWriter(f)
-	if err := writer.Write(cols); err != nil {
-		return 0, fmt.Errorf("writing header: %w", err)
-	}
-
-	prefixed := 0
+	defer w.Abort()
 	for _, e := range events {
-		row := append(csvparser.ExportRow(e), importFileFor(e, importFiles),
-			e.URL, e.RecordNumber, e.EventID, e.EventType,
-			e.SourceName, e.UserSID, e.ComputerName)
-		if opts.FormulaSafe {
-			for i, cell := range row {
-				if exportNumericColumns[cols[i]] {
-					continue
-				}
-				if safe, changed := formulaSafeCell(cell); changed {
-					row[i] = safe
-					prefixed++
-				}
+		if err := w.Write(e); err != nil {
+			return 0, err
+		}
+	}
+	return w.Close()
+}
+
+// exportPartSuffix marks an export that is still being written.
+const exportPartSuffix = ".part"
+
+// exportWriter writes an export one event at a time. It writes to a file
+// beside the target and moves it into place in Close, so a failed or
+// cancelled export never leaves half a file under the name the examiner
+// chose, and never replaces a file that was there before.
+type exportWriter struct {
+	path, partPath string
+	f              *os.File
+	writer         *csv.Writer
+	cols           []string
+	importFiles    map[int64]string
+	opts           exportOptions
+	prefixed       int
+	rows           int
+	done           bool
+}
+
+func newExportWriter(path string, importFiles map[int64]string, opts exportOptions) (*exportWriter, error) {
+	partPath := path + exportPartSuffix
+	f, err := os.OpenFile(partPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("creating file: %w", err)
+	}
+	w := &exportWriter{
+		path: path, partPath: partPath, f: f,
+		writer: csv.NewWriter(f), cols: exportColumns(),
+		importFiles: importFiles, opts: opts,
+	}
+	if err := w.writer.Write(w.cols); err != nil {
+		w.Abort()
+		return nil, fmt.Errorf("writing header: %w", err)
+	}
+	return w, nil
+}
+
+// Write appends one event.
+func (w *exportWriter) Write(e *model.Event) error {
+	row := append(csvparser.ExportRow(e), importFileFor(e, w.importFiles),
+		e.URL, e.RecordNumber, e.EventID, e.EventType,
+		e.SourceName, e.UserSID, e.ComputerName)
+	if w.opts.FormulaSafe {
+		for i, cell := range row {
+			if exportNumericColumns[w.cols[i]] {
+				continue
+			}
+			if safe, changed := formulaSafeCell(cell); changed {
+				row[i] = safe
+				w.prefixed++
 			}
 		}
-		if err := writer.Write(row); err != nil {
-			return 0, fmt.Errorf("writing row: %w", err)
-		}
 	}
+	if err := w.writer.Write(row); err != nil {
+		return fmt.Errorf("writing row: %w", err)
+	}
+	w.rows++
+	return nil
+}
 
-	writer.Flush()
-	if err := writer.Error(); err != nil {
+// Close finishes the file, moves it to its name and returns the number of
+// cells the formula-safe prefix touched.
+func (w *exportWriter) Close() (int, error) {
+	if w.done {
+		return w.prefixed, nil
+	}
+	defer w.Abort()
+	w.writer.Flush()
+	if err := w.writer.Error(); err != nil {
 		return 0, fmt.Errorf("flushing CSV: %w", err)
 	}
-	return prefixed, nil
+	if err := w.f.Close(); err != nil {
+		return 0, fmt.Errorf("closing file: %w", err)
+	}
+	if err := os.Rename(w.partPath, w.path); err != nil {
+		return 0, fmt.Errorf("moving the export into place: %w", err)
+	}
+	w.done = true
+	return w.prefixed, nil
+}
+
+// Abort discards an export that was not closed. After Close it does nothing.
+func (w *exportWriter) Abort() {
+	if w.done {
+		return
+	}
+	w.done = true
+	w.f.Close()
+	os.Remove(w.partPath)
 }
 
 // importFileFor returns the source filename for e, or "" when e has no import.

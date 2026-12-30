@@ -17,6 +17,7 @@ import (
 	"github.com/cdtdelta/4n6time/internal/jsonlparser"
 	"github.com/cdtdelta/4n6time/internal/macaptparser"
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/tlnparser"
 	"github.com/cdtdelta/4n6time/internal/unifiedlogparser"
 )
@@ -304,17 +305,57 @@ func (e *InsertError) Error() string { return "inserting events: " + e.Err.Error
 
 func (e *InsertError) Unwrap() error { return e.Err }
 
-// insertEvents hands parsed events to the store and reports progress. A store
-// failure comes back as an *InsertError.
-func insertEvents(store database.Store, events []*model.Event, p *Progress) (int, error) {
-	total := len(events)
-	p.insertStart(total)
-	if total == 0 {
-		return 0, nil
-	}
-	inserted, err := store.InsertEvents(events, p.inserting(total))
+// streamFunc is a parser's streaming read: it hands the file's events to
+// sink in batches and returns the counts.
+type streamFunc func(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error)
+
+// importStream reads path with read and inserts its events as they are
+// parsed, in one transaction, so a file of any size is never held in memory
+// whole and a file that fails to parse or to insert adds no events. what
+// names the format in a read error. A store failure comes back as an
+// *InsertError.
+//
+// The parser's unparseable count, examples and non-UTC warning go to p, the
+// same way for every format. afterRead, if non-nil, runs between the read
+// and the commit, for a format that has a status line to send.
+func importStream(path string, store database.Store, p *Progress, what string, read streamFunc, afterRead func(*parsekit.Result)) (int, error) {
+	ins, err := database.BeginInsert(store, nil)
 	if err != nil {
 		return 0, &InsertError{Err: err}
+	}
+	defer ins.Rollback()
+
+	var insertErr error
+	result, err := read(path, func(batch []*model.Event) error {
+		insertErr = ins.Add(batch)
+		return insertErr
+	}, p.reading())
+	if insertErr != nil {
+		return 0, &InsertError{Err: insertErr}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", what, err)
+	}
+
+	p.setUnparseable(result.UnparseableTimestamps)
+	if p != nil {
+		p.UnparseableExamples = result.UnparseableExamples
+	}
+	p.setWarning(nonUTCWarning(result.NonUTC))
+	if afterRead != nil {
+		afterRead(result)
+	}
+
+	p.insertStart(result.Count)
+	if result.Count == 0 {
+		return 0, nil
+	}
+	inserted, err := ins.Commit()
+	if err != nil {
+		return 0, &InsertError{Err: err}
+	}
+	if report := p.inserting(result.Count); report != nil {
+		report(inserted)
 	}
 	return inserted, nil
 }
@@ -333,11 +374,7 @@ func detectUnifiedLogJSONL(path string) (string, bool, error) {
 }
 
 func importUnifiedLogJSONL(path string, store database.Store, p *Progress) (int, error) {
-	result, err := unifiedlogparser.ReadJSONL(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading UnifiedLog JSONL: %w", err)
-	}
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "UnifiedLog JSONL", unifiedlogparser.StreamJSONL, nil)
 }
 
 // --- UnifiedLog CSV ---
@@ -351,11 +388,7 @@ func detectUnifiedLogCSV(path string) (string, bool, error) {
 }
 
 func importUnifiedLogCSV(path string, store database.Store, p *Progress) (int, error) {
-	result, err := unifiedlogparser.ReadCSV(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading UnifiedLog CSV: %w", err)
-	}
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "UnifiedLog CSV", unifiedlogparser.StreamCSV, nil)
 }
 
 // --- mac_apt CSV ---
@@ -369,24 +402,17 @@ func detectMacAptCSV(path string) (string, bool, error) {
 }
 
 func importMacAptCSV(path string, store database.Store, p *Progress) (int, error) {
-	result, err := macaptparser.ReadCSV(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading mac_apt CSV: %w", err)
-	}
-	reportMacAptRead(p, result)
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "mac_apt CSV", macaptparser.StreamCSV, reportMacAptRead(p))
 }
 
-// reportMacAptRead passes a mac_apt read's unparseable count to the caller
-// and, when there are any, emits a status line so the skip is visible.
-func reportMacAptRead(p *Progress, result *macaptparser.ReadResult) {
-	p.setUnparseable(result.UnparseableTimestamps)
-	if p != nil {
-		p.UnparseableExamples = result.UnparseableExamples
-	}
-	if result.UnparseableTimestamps > 0 {
-		p.status(fmt.Sprintf("Parsed %d events; %d unparseable timestamp value(s) skipped",
-			result.Count, result.UnparseableTimestamps), result.Count)
+// reportMacAptRead returns the afterRead step for mac_apt: when values were
+// skipped, a status line makes the skip visible.
+func reportMacAptRead(p *Progress) func(*parsekit.Result) {
+	return func(result *parsekit.Result) {
+		if result.UnparseableTimestamps > 0 {
+			p.status(fmt.Sprintf("Parsed %d events; %d unparseable timestamp value(s) skipped",
+				result.Count, result.UnparseableTimestamps), result.Count)
+		}
 	}
 }
 
@@ -404,12 +430,7 @@ func detectMacAptJSONL(path string) (string, bool, error) {
 }
 
 func importMacAptJSONL(path string, store database.Store, p *Progress) (int, error) {
-	result, err := macaptparser.ReadJSONL(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading mac_apt JSONL: %w", err)
-	}
-	reportMacAptRead(p, result)
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "mac_apt JSONL", macaptparser.StreamJSONL, reportMacAptRead(p))
 }
 
 // --- JSONL ---
@@ -426,11 +447,7 @@ func detectJSONL(path string) (string, bool, error) {
 }
 
 func importJSONL(path string, store database.Store, p *Progress) (int, error) {
-	result, err := jsonlparser.ReadEvents(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading JSONL: %w", err)
-	}
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "JSONL", jsonlparser.Stream, nil)
 }
 
 // --- TLN / L2TTLN ---
@@ -443,11 +460,7 @@ func detectTLN(path string) (string, bool, error) {
 }
 
 func importTLN(path string, store database.Store, p *Progress) (int, error) {
-	result, err := tlnparser.ReadEvents(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading TLN: %w", err)
-	}
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "TLN", tlnparser.Stream, nil)
 }
 
 // --- EZ Tools CSV ---
@@ -469,16 +482,9 @@ func ezToolsHasTimeline(tool string) bool {
 }
 
 func importEZTools(path string, store database.Store, p *Progress) (int, error) {
-	result, err := eztoolparser.ReadEvents(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading EZ Tools CSV: %w", err)
-	}
-	p.setUnparseable(result.UnparseableTimestamps)
-	if p != nil {
-		p.UnparseableExamples = result.UnparseableExamples
-	}
-	p.status(fmt.Sprintf("Importing %s data...", result.Tool), result.Count)
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "EZ Tools CSV", eztoolparser.Stream, func(result *parsekit.Result) {
+		p.status(fmt.Sprintf("Importing %s data...", result.Label), result.Count)
+	})
 }
 
 // --- L2T CSV ---
@@ -491,12 +497,10 @@ func detectL2TCSV(path string) (string, bool, error) {
 }
 
 func importL2TCSV(path string, store database.Store, p *Progress) (int, error) {
-	result, err := csvparser.ReadEvents(path, "", "", 0, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading CSV: %w", err)
+	read := func(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
+		return csvparser.Stream(path, "", "", 0, sink, onProgress)
 	}
-	p.setWarning(nonUTCWarning(result.NonUTC))
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "CSV", read, nil)
 }
 
 // nonUTCWarning describes L2T CSV events whose times are not in UTC, or returns
@@ -532,9 +536,5 @@ func detectDynamicCSV(path string) (string, bool, error) {
 }
 
 func importDynamicCSV(path string, store database.Store, p *Progress) (int, error) {
-	result, err := dynamicparser.ReadEvents(path, p.reading())
-	if err != nil {
-		return 0, fmt.Errorf("reading dynamic CSV: %w", err)
-	}
-	return insertEvents(store, result.Events, p)
+	return importStream(path, store, p, "dynamic CSV", dynamicparser.Stream, nil)
 }

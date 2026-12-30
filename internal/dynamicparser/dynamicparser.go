@@ -8,15 +8,12 @@ import (
 	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
-// ReadResult contains the outcome of a dynamic CSV import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-}
+// ReadResult is the shared parser result.
+type ReadResult = parsekit.Result
 
 // Known Plaso dynamic format field names and their aliases.
 // Maps possible header names to our internal field names.
@@ -94,16 +91,21 @@ func ValidateFile(path string) error {
 // ReadEvents reads events from a dynamic CSV file.
 // The header row determines which fields are present and their mapping.
 func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, sink, onProgress)
+	})
+}
+
+// Stream reads a dynamic CSV file and hands its events to sink in batches.
+func Stream(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(f)
-	reader.LazyQuotes = true
+	reader := parsekit.LenientCSV(f)
 	reader.TrimLeadingSpace = true
-	reader.FieldsPerRecord = -1 // Allow variable field counts
 
 	// Read and parse header
 	header, err := reader.Read()
@@ -117,7 +119,7 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		return nil, fmt.Errorf("no recognized fields in header")
 	}
 
-	result := &ReadResult{}
+	result := parsekit.NewWriter(sink)
 
 	for {
 		row, err := reader.Read()
@@ -131,15 +133,16 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		}
 
 		event := rowToEvent(row, colMap, header)
-		result.Events = append(result.Events, event)
-		result.Count++
+		if err := result.Add(event); err != nil {
+			return nil, err
+		}
 
 		if onProgress != nil && result.Count%10000 == 0 {
 			onProgress(result.Count)
 		}
 	}
 
-	return result, nil
+	return result.Finish()
 }
 
 // columnMapping maps a column index to an internal field name.
@@ -189,7 +192,7 @@ func rowToEvent(row []string, colMap []columnMapping, header []string) *model.Ev
 		case "type":
 			e.Type = val
 			if e.MACB == "" {
-				e.MACB = mapTimestampDescToMACB(val)
+				e.MACB = parsekit.FileTimeMACB.Map(val)
 			}
 		case "source":
 			e.Source = val
@@ -280,28 +283,4 @@ func normalizeDatetime(dt string) (normalized string, converted bool) {
 		return "", false
 	}
 	return dt, false
-}
-
-// mapTimestampDescToMACB maps a timestamp description to MACB notation.
-func mapTimestampDescToMACB(tsDesc string) string {
-	lower := strings.ToLower(tsDesc)
-	macb := [4]byte{'.', '.', '.', '.'}
-
-	if strings.Contains(lower, "modification") || strings.Contains(lower, "modified") ||
-		strings.Contains(lower, "written") {
-		macb[0] = 'M'
-	}
-	if strings.Contains(lower, "access") {
-		macb[1] = 'A'
-	}
-	if strings.Contains(lower, "change") || strings.Contains(lower, "metadata") ||
-		strings.Contains(lower, "entry") || strings.Contains(lower, "mft") {
-		macb[2] = 'C'
-	}
-	if strings.Contains(lower, "creation") || strings.Contains(lower, "birth") ||
-		strings.Contains(lower, "created") {
-		macb[3] = 'B'
-	}
-
-	return string(macb[:])
 }

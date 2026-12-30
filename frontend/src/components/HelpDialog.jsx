@@ -22,7 +22,7 @@ Supported import formats:
 - TLN: 5-field pipe-delimited timeline format
 - L2TTLN: 7-field pipe-delimited extended timeline format
 - Dynamic CSV: Plaso default output with variable columns defined by header row
-- EZ Tools CSV: Output from Eric Zimmerman's tools (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, RBCmd, WxTCmd, AppCompatCacheParser; 28 subtypes). Auto-detected when importing single files; use Import Folder (Recursive) for batch import.
+- EZ Tools CSV: Output from Eric Zimmerman's tools (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 38 subtypes). Auto-detected when importing single files; use Import Folder (Recursive) for batch import.
 - macOS Unified Log: CSV and JSONL output from Mandiant's unifiedlog_iterator. Auto-detected when importing single files and picked up by Import Folder (Recursive). See the macOS Unified Log Import section.
 - mac_apt: CSV and JSONL output from ydkhatri's mac_apt. Auto-detected when importing single files and picked up by Import Folder (Recursive). See the mac_apt Import section.
 
@@ -408,20 +408,25 @@ Persistence: Check "Resume logging on next launch" to have logging automatically
 
 Supported tools (produce timeline events):
 - EvtxECmd: Windows Event Logs
-- PECmd: Prefetch files
+- PECmd: Prefetch files, and the Timeline file written beside the output
 - LECmd: LNK shortcut files
 - JLECmd: Jump Lists (Automatic and Custom destinations)
 - SBECmd: ShellBags
-- MFTECmd: $MFT (NTFS file table) and $J (USN journal)
+- MFTECmd: $MFT (NTFS file table), $J (USN journal) and $I30 (directory index entries, slack included)
 - AmcacheParser: AssociatedFileEntries, UnassociatedFileEntries, ProgramEntries, DeviceContainers, DevicePnps, DriveBinaries, DriverPackages, ShortCuts
 - SrumECmd: AppResourceUseInfo, AppTimeline, EnergyUsage, NetworkConnections, NetworkUsages, PushNotifications, vfuprov
 - RBCmd: Recycle Bin ($I/$R records)
 - WxTCmd: Activity output (Windows 10 Timeline)
 - AppCompatCacheParser: ShimCache
+- SumECmd: Clients, ClientsDetailed, DnsInfo, RoleAccesses, SystemIdentInfo (User Access Logging on Windows Server)
+- RecentFileCacheParser: RecentFileCache.bcf (Windows 7). The cache stores no time per program, so each program is one event at the time the cache file was last written. That is the latest it can have been added, not when it ran.
 
 Recognized but skipped (no timeline events):
 - MFTECmd $Boot and $SDS: volume metadata and security descriptor data; contain no timestamp columns and are explicitly skipped rather than flagged as unknown formats.
 - WxTCmd PackageIDs: reference/lookup table with no forensic timestamp data; explicitly skipped.
+- SumECmd RoleInfos and ChainedDbInfo: lookup tables with no timestamps.
+
+Skipped as repeats in a folder import: a PECmd Timeline file when its PECmd output is beside it, and SumECmd ClientsDetailed when Clients is beside it. Each repeats times the other file already holds. Either one imports when it is alone or picked by itself.
 
 These skipped files appear in the recursive import summary dialog with the reason "no timestamp columns" so you know they were recognized and intentionally skipped, not failed.
 
@@ -433,7 +438,7 @@ Recursive folder import: Use the Import Folder (Recursive) button on the welcome
 
 Multi-timestamp expansion: Each row in an EZ Tool CSV may contain multiple timestamp columns (e.g., Created, Modified, Accessed). Each non-empty timestamp becomes a separate timeline event. This gives you a complete picture of all temporal activity associated with each artifact.
 
-Source identification: The source column identifies which tool produced the data. All source values are stored in uppercase. Values include EVTX (event logs), PF (prefetch), LNK (shortcuts), JUMPLIST (jump lists), AMCACHE (amcache), SRUM (system resource usage), FILESYSTEM (MFT, journal, recycle bin), SHELLBAGS (shell bags), WINDOWSTIMELINE (WxTCmd activity), and REGISTRY (ShimCache).
+Source identification: The source column identifies which tool produced the data. All source values are stored in uppercase. Values include EVTX (event logs), PF (prefetch), LNK (shortcuts), JUMPLIST (jump lists), AMCACHE (amcache), SRUM (system resource usage), FILESYSTEM (MFT, journal, recycle bin), SHELLBAGS (shell bags), WINDOWSTIMELINE (WxTCmd activity), REGISTRY (ShimCache), SUM (User Access Logging), and RECENTFILECACHE.
 
 Type column: The type column shows which timestamp field each event represents. Examples: TimeCreated, LastRun, Created0x10, TargetModified, FirstInteracted, StartTime, DeletedOn. This tells you exactly what activity the timestamp records.
 
@@ -452,7 +457,7 @@ Summary: When the import finishes, a summary dialog shows the total events impor
 
 Unparseable timestamps: Every format counts timestamp values that are not a time (see Imports List and Import Failures). The summary shows the count in parentheses after the event count for each tool and each family. A collapsible section between the per-tool breakdown and the skipped files lists each file that had such values, with its count. The examples go to the log. If logging was off, the section says to enable Help > Logging and import again.
 
-Skipped files: Expand the skipped files list to see every file that was not imported and the reason: unrecognized format, empty file, parse error, recognized but no timestamp columns (MFTECmd $Boot and $SDS, WxTCmd PackageIDs, and the mac_apt outputs Network_Details, Network_Interfaces, and FileSharing), or duplicate.
+Skipped files: Expand the skipped files list to see every file that was not imported and the reason: unrecognized format, empty file, parse error, recognized but no timestamp columns (MFTECmd $Boot and $SDS, WxTCmd PackageIDs, SumECmd RoleInfos and ChainedDbInfo, and the mac_apt outputs Network_Details, Network_Interfaces, and FileSharing), or duplicate.
 
 Duplicate Unified Log exports: A collection often holds both the CSV and JSONL output of the same unifiedlog_iterator run. Importing both would double every event, so duplicates are imported once. A CSV and a JSONL with the same base name in one directory are duplicates, as are files whose first record has the same boot UUID, timestamp (to the millisecond), and process UUID. The JSONL file is kept because it carries everything the CSV does plus message flags and evidence. Skipped copies are listed as "duplicate of <file> (same UnifiedLog data)". Files that only share a boot UUID are not duplicates, since separate collections from the same boot share it.
 

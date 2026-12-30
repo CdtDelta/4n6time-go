@@ -1,14 +1,15 @@
 package eztoolparser
 
 import (
-	"encoding/csv"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
@@ -16,6 +17,7 @@ import (
 const (
 	ToolEvtxECmd                     = "EvtxECmd"
 	ToolPECmd                        = "PECmd"
+	ToolPECmdTimeline                = "PECmd Timeline"
 	ToolLECmd                        = "LECmd"
 	ToolJLECmdAutomatic              = "JLECmd Automatic"
 	ToolJLECmdCustom                 = "JLECmd Custom"
@@ -37,6 +39,15 @@ const (
 	ToolMFTECmdJ                     = "MFTECmd $J"
 	ToolMFTECmdBoot                  = "MFTECmd $Boot"
 	ToolMFTECmdSDS                   = "MFTECmd $SDS"
+	ToolMFTECmdI30                   = "MFTECmd $I30"
+	ToolSumECmdClients               = "SumECmd Clients"
+	ToolSumECmdClientsDetailed       = "SumECmd ClientsDetailed"
+	ToolSumECmdDnsInfo               = "SumECmd DnsInfo"
+	ToolSumECmdRoleAccesses          = "SumECmd RoleAccesses"
+	ToolSumECmdSystemIdentInfo       = "SumECmd SystemIdentInfo"
+	ToolSumECmdRoleInfos             = "SumECmd RoleInfos"
+	ToolSumECmdChainedDbInfo         = "SumECmd ChainedDbInfo"
+	ToolRecentFileCacheParser        = "RecentFileCacheParser"
 	ToolSBECmd                       = "SBECmd"
 	ToolRBCmd                        = "RBCmd"
 	ToolAppCompatCacheParser         = "AppCompatCacheParser"
@@ -45,19 +56,8 @@ const (
 	ToolWxTCmdPackageIDs             = "WxTCmd PackageIDs"
 )
 
-// ReadResult contains the outcome of an EZ Tool CSV import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-	Tool     string
-	// UnparseableTimestamps counts timestamp column values that were not
-	// empty and not a time. Each one produced no event.
-	UnparseableTimestamps int
-	// UnparseableExamples describes up to maxExamples of them, as
-	// `row N, column C: "value"`.
-	UnparseableExamples []string
-}
+// ReadResult is the shared parser result. Label is the detected tool.
+type ReadResult = parsekit.Result
 
 // DetectTool reads the CSV header of a file and returns the detected EZ Tool
 // type name. Returns an empty string with a nil error if the file is a valid
@@ -70,9 +70,7 @@ func DetectTool(path string) (string, error) {
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -92,9 +90,7 @@ func ValidateFile(path string) error {
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -112,15 +108,20 @@ func ValidateFile(path string) error {
 // ReadEvents parses a single EZ Tool CSV file and returns expanded timeline events.
 // The onProgress callback is called every 10,000 source rows if non-nil.
 func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, sink, onProgress)
+	})
+}
+
+// Stream is ReadEvents with the events handed to sink in batches.
+func Stream(path string, sink parsekit.Sink, onProgress func(int)) (*parsekit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(newBOMStrippingReader(f))
-	reader.LazyQuotes = true
-	reader.FieldsPerRecord = -1
+	reader := parsekit.NewCSVReader(f)
 
 	header, err := reader.Read()
 	if err != nil {
@@ -136,7 +137,8 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 	colIndex := buildColIndex(header)
 	tsColumns := timestampColumnsForTool(tool)
 
-	result := &ReadResult{Tool: tool}
+	result := parsekit.NewWriter(sink)
+	result.Label = tool
 	rowNum := 0
 
 	for {
@@ -151,115 +153,22 @@ func ReadEvents(path string, onProgress func(int)) (*ReadResult, error) {
 		rowNum++
 
 		events, bad := expandRow(tool, row, colIndex, header, tsColumns)
-		result.addUnparseable(rowNum, bad)
+		addUnparseable(result, rowNum, bad)
 		if len(events) == 0 {
 			result.Excluded++
 			continue
 		}
 
-		result.Events = append(result.Events, events...)
-		result.Count += len(events)
+		if err := result.Add(events...); err != nil {
+			return nil, err
+		}
 
 		if onProgress != nil && rowNum%10000 == 0 {
 			onProgress(result.Count)
 		}
 	}
 
-	return result, nil
-}
-
-// ReadDirectory reads all .csv files in a directory, processes each through
-// ReadEvents, and combines results.
-func ReadDirectory(dirPath string, onProgress func(int)) (*ReadResult, error) {
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading directory: %w", err)
-	}
-
-	combined := &ReadResult{}
-	totalCount := 0
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if !strings.HasSuffix(strings.ToLower(entry.Name()), ".csv") {
-			continue
-		}
-
-		path := filepath.Join(dirPath, entry.Name())
-
-		// Wrap progress to accumulate across files
-		wrappedProgress := func(n int) {
-			if onProgress != nil {
-				onProgress(totalCount + n)
-			}
-		}
-
-		res, err := ReadEvents(path, wrappedProgress)
-		if err != nil {
-			// Skip files that are not recognized EZ Tool CSVs
-			continue
-		}
-
-		if combined.Tool == "" {
-			combined.Tool = res.Tool
-		} else if res.Tool != combined.Tool {
-			combined.Tool = "Mixed"
-		}
-
-		combined.Events = append(combined.Events, res.Events...)
-		combined.Count += res.Count
-		combined.Excluded += res.Excluded
-		combined.UnparseableTimestamps += res.UnparseableTimestamps
-		totalCount += res.Count
-	}
-
-	if combined.Count == 0 && combined.Excluded == 0 {
-		return nil, fmt.Errorf("no recognized EZ Tool CSV files found in directory")
-	}
-
-	return combined, nil
-}
-
-// bomStrippingReader wraps an io.Reader and strips a leading UTF-8 BOM if present.
-type bomStrippingReader struct {
-	r       io.Reader
-	checked bool
-}
-
-func newBOMStrippingReader(r io.Reader) io.Reader {
-	return &bomStrippingReader{r: r}
-}
-
-func (b *bomStrippingReader) Read(p []byte) (int, error) {
-	if b.checked {
-		return b.r.Read(p)
-	}
-	b.checked = true
-
-	// Read enough to check for BOM
-	buf := make([]byte, 3)
-	n, err := io.ReadFull(b.r, buf)
-	if err != nil && err != io.ErrUnexpectedEOF {
-		return 0, err
-	}
-
-	start := 0
-	if n >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF {
-		start = 3
-	}
-
-	// Copy remaining BOM-stripped bytes into p
-	remaining := buf[start:n]
-	copy(p, remaining)
-	if len(remaining) >= len(p) {
-		return len(p), nil
-	}
-
-	// Read more from underlying reader
-	nn, err := b.r.Read(p[len(remaining):])
-	return len(remaining) + nn, err
+	return result.Finish()
 }
 
 // trimHeader trims whitespace and carriage returns from header columns.
@@ -398,6 +307,43 @@ func normalizeDatetime(dt string) (string, timeparse.Kind) {
 	return timeparse.Normalize(dt)
 }
 
+// normalizeForTool is normalizeDatetime, unless the tool's table entry reads
+// that column its own way.
+func normalizeForTool(tool, col, value string) (string, timeparse.Kind) {
+	if t := toolByName[tool]; t != nil {
+		if parse := t.parse[col]; parse != nil {
+			return parse(value)
+		}
+	}
+	return normalizeDatetime(value)
+}
+
+// wmiLayout is the date and time part of a WMI (CIM_DATETIME) value.
+const wmiLayout = "20060102150405.000000"
+
+// normalizeWMIDatetime converts a WMI timestamp, yyyymmddHHMMSS.ffffff
+// followed by a signed UTC offset in minutes (20230924064606.405328-420), to
+// the stored UTC form. The offset is applied: the value is local time.
+func normalizeWMIDatetime(dt string) (string, timeparse.Kind) {
+	dt = strings.TrimSpace(dt)
+	n := len(wmiLayout)
+	if len(dt) != n+4 || (dt[n] != '+' && dt[n] != '-') {
+		return "", timeparse.Invalid
+	}
+	t, err := time.Parse(wmiLayout, dt[:n])
+	if err != nil {
+		return "", timeparse.Invalid
+	}
+	minutes, err := strconv.Atoi(dt[n+1:])
+	if err != nil || minutes > 24*60 {
+		return "", timeparse.Invalid
+	}
+	if dt[n] == '-' {
+		minutes = -minutes
+	}
+	return timeparse.Format(t.Add(-time.Duration(minutes) * time.Minute)), timeparse.Valid
+}
+
 // isEmptyTimestamp returns true if the timestamp value should be skipped.
 func isEmptyTimestamp(val string) bool {
 	val = strings.TrimSpace(strings.TrimRight(val, "\r"))
@@ -425,7 +371,7 @@ func expandRow(tool string, row []string, colIndex map[string]int, header []stri
 		if isEmptyTimestamp(rawTS) {
 			continue
 		}
-		dt, kind := normalizeDatetime(rawTS)
+		dt, kind := normalizeForTool(tool, tsCol, rawTS)
 		if kind == timeparse.Invalid {
 			bad = append(bad, badTimestamp{column: tsCol, value: rawTS})
 		}
@@ -452,23 +398,16 @@ type badTimestamp struct {
 	value  string
 }
 
-// maxExamples caps the unparseable-value examples kept per file.
-const maxExamples = 10
-
 // addUnparseable counts the bad timestamp values of one row and keeps the
 // first few as examples for the log.
-func (r *ReadResult) addUnparseable(rowNum int, bad []badTimestamp) {
-	r.UnparseableTimestamps += len(bad)
+func addUnparseable(w *parsekit.Writer, rowNum int, bad []badTimestamp) {
+	w.UnparseableTimestamps += len(bad)
 	for _, b := range bad {
-		if len(r.UnparseableExamples) >= maxExamples {
-			return
-		}
 		value := strings.Join(strings.Fields(b.value), " ")
 		if len(value) > 80 {
 			value = value[:80]
 		}
-		r.UnparseableExamples = append(r.UnparseableExamples,
-			fmt.Sprintf(`row %d, column %s: "%s"`, rowNum, b.column, value))
+		w.AddExample(rowNum, b.column, value)
 	}
 }
 
@@ -542,6 +481,15 @@ func mapPECmd(e *model.Event, row []string, colIndex map[string]int) {
 	e.SourceType = "Prefetch"
 	e.Desc = colVal(row, colIndex, "ExecutableName")
 	e.Filename = colVal(row, colIndex, "SourceFilename")
+	e.Format = "eztool_pecmd"
+}
+
+// mapPECmdTimeline maps PECmd's Timeline file: one row per run, with the
+// executable's full path. It has no column for the prefetch file itself.
+func mapPECmdTimeline(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "PF"
+	e.SourceType = "Prefetch"
+	e.Desc = colVal(row, colIndex, "ExecutableName")
 	e.Format = "eztool_pecmd"
 }
 
@@ -647,6 +595,68 @@ func mapMFTECmdMFT(e *model.Event, row []string, colIndex map[string]int) {
 	e.Format = "eztool_mftecmd"
 }
 
+func mapMFTECmdI30(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "FileSystem"
+	e.SourceType = "MFT Index"
+	e.Desc = colVal(row, colIndex, "FileName")
+	e.Filename = colVal(row, colIndex, "ParentPath")
+	if strings.EqualFold(colVal(row, colIndex, "FromSlack"), "true") {
+		e.Notes = "Recovered from index slack space"
+	}
+	e.Format = "eztool_mftecmd"
+}
+
+// mapSumECmdClients maps a row of either Clients output: one client (an
+// account at an address) using one server role.
+func mapSumECmdClients(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM Client Access"
+	e.User = colVal(row, colIndex, "AuthenticatedUserName")
+	e.Host = colVal(row, colIndex, "ClientName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "AuthenticatedUserName", "IpAddress")
+	e.Notes = colVal(row, colIndex, "RoleDescription")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdDnsInfo(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM DNS"
+	e.Host = colVal(row, colIndex, "HostName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "HostName", "Address")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdRoleAccesses(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM Role Access"
+	e.Desc = colVal(row, colIndex, "RoleDescription")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Format = "eztool_sumecmd"
+}
+
+func mapSumECmdSystemIdentInfo(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "SUM"
+	e.SourceType = "SUM System Identity"
+	e.Host = colVal(row, colIndex, "SystemDnsHostName")
+	e.Desc = joinNonEmpty(row, colIndex, " ", "SystemDnsHostName", "SystemDomainName")
+	e.Notes = joinNonEmpty(row, colIndex, " ", "SystemManufacturer", "SystemProductName")
+	e.Format = "eztool_sumecmd"
+}
+
+// mapRecentFileCacheParser maps one program path of RecentFileCache.bcf. The
+// cache stores no time per program: the event's time is the cache file's own
+// last write, which the note says so it is not read as a run time.
+func mapRecentFileCacheParser(e *model.Event, row []string, colIndex map[string]int) {
+	e.Source = "RecentFileCache"
+	e.SourceType = "RecentFileCache Entry"
+	e.Desc = colVal(row, colIndex, "Filename")
+	e.Filename = colVal(row, colIndex, "SourceFile")
+	e.Notes = "Time is when RecentFileCache.bcf was last written, not when this program ran"
+	e.Format = "eztool_recentfilecacheparser"
+}
+
 func mapMFTECmdJ(e *model.Event, row []string, colIndex map[string]int) {
 	e.Source = "FileSystem"
 	e.SourceType = "MFT Journal"
@@ -708,14 +718,11 @@ func mappedColumnsForTool(tool string) []string {
 
 // buildExtra builds the extra field from tool-specific extra columns plus remaining unmapped columns.
 func buildExtra(tool string, row []string, colIndex map[string]int, header []string, tsColumns []string) string {
-	var parts []string
+	var extra parsekit.Extra
 
 	// Add tool-specific extra columns (in order, non-empty only)
 	for _, col := range extraColumnsForTool(tool) {
-		v := colVal(row, colIndex, col)
-		if v != "" {
-			parts = append(parts, col+": "+v)
-		}
+		extra.Add(col, colVal(row, colIndex, col))
 	}
 
 	// Build set of columns already accounted for
@@ -735,16 +742,12 @@ func buildExtra(tool string, row []string, colIndex map[string]int, header []str
 		if i >= len(header) {
 			break
 		}
-		val = strings.TrimSpace(strings.TrimRight(val, "\r"))
-		if val == "" {
-			continue
-		}
 		col := header[i]
 		if skip[col] {
 			continue
 		}
-		parts = append(parts, col+": "+val)
+		extra.Add(col, strings.TrimSpace(strings.TrimRight(val, "\r")))
 	}
 
-	return strings.Join(parts, "; ")
+	return extra.String()
 }

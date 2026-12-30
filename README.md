@@ -9,7 +9,7 @@ Forensic timeline analysis tool, rewritten from Python to Go. Desktop applicatio
 ## Features
 
 - Import L2T CSV, Plaso JSONL, TLN, L2TTLN, dynamic CSV, **EZ Tools CSV**, and **macOS Unified Log** (CSV and JSONL) files, and **mac_apt** (CSV and JSONL) files (tested with 2GB+ files, millions of events)
-- **EZ Tools CSV import**: auto-detect and import output from Eric Zimmerman's tools with multi-timestamp expansion (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, RBCmd, WxTCmd, AppCompatCacheParser; 28 subtypes total)
+- **EZ Tools CSV import**: auto-detect and import output from Eric Zimmerman's tools with multi-timestamp expansion (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 38 subtypes total)
 - **macOS Unified Log import**: CSV and JSONL output from Mandiant's macos-UnifiedLogs `unifiedlog_iterator`
 - **mac_apt import**: CSV and JSONL output from ydkhatri's mac_apt (tested with v1.36.2), including Spotlight store files
 - **Import Folder (Recursive)**: walk a collection folder up to 3 levels deep and import every supported EZ Tools, Unified Log, and mac_apt file, with a summary grouped by tool family, duplicate exports skipped, and unparseable timestamp counts shown
@@ -171,7 +171,7 @@ When a SQLite or PostgreSQL database is already open, importing a timeline file 
 
 **Folder:** Use **Import Folder (Recursive)** (see below) to import a whole tool output or KAPE collection folder.
 
-Supported tools: **EvtxECmd** (Windows Event Logs), **PECmd** (Prefetch), **LECmd** (LNK files), **JLECmd** (Jump Lists), **SBECmd** (ShellBags), **MFTECmd** ($MFT, $J; $Boot and $SDS recognized but skipped), **AmcacheParser** (AssociatedFileEntries, UnassociatedFileEntries, ProgramEntries, DeviceContainers, DevicePnps, DriveBinaries, DriverPackages, ShortCuts), **SrumECmd** (AppResourceUseInfo, AppTimeline, EnergyUsage, NetworkConnections, NetworkUsages, PushNotifications, vfuprov), **RBCmd** (Recycle Bin), **WxTCmd** (Activity; PackageIDs recognized but skipped), **AppCompatCacheParser** (ShimCache).
+Supported tools: **EvtxECmd** (Windows Event Logs), **PECmd** (Prefetch, and its Timeline file), **LECmd** (LNK files), **JLECmd** (Jump Lists), **SBECmd** (ShellBags), **MFTECmd** ($MFT, $J, $I30; $Boot and $SDS recognized but skipped), **AmcacheParser** (AssociatedFileEntries, UnassociatedFileEntries, ProgramEntries, DeviceContainers, DevicePnps, DriveBinaries, DriverPackages, ShortCuts), **SrumECmd** (AppResourceUseInfo, AppTimeline, EnergyUsage, NetworkConnections, NetworkUsages, PushNotifications, vfuprov), **RBCmd** (Recycle Bin), **WxTCmd** (Activity; PackageIDs recognized but skipped), **AppCompatCacheParser** (ShimCache), **SumECmd** (User Access Logging: Clients, ClientsDetailed, DnsInfo, RoleAccesses, SystemIdentInfo; RoleInfos and ChainedDbInfo recognized but skipped), **RecentFileCacheParser** (one event per program at the cache file's last write time; the cache stores no time per program).
 
 ### Import Folder (Recursive)
 
@@ -180,7 +180,7 @@ Use the **Import Folder (Recursive)** button on the welcome screen or File > Imp
 - Walks the selected folder up to 3 levels deep (the selected folder is depth 0). Symlinks are skipped.
 - Imports EZ Tools CSV files, macOS Unified Log CSV and JSONL files, and mac_apt CSV and JSONL files. Other formats, such as L2T CSV and Plaso JSONL, are imported one file at a time with **Import Timeline**.
 - The post-import summary groups per-tool file and event counts by tool family (EZ Tools, UnifiedLog, mac_apt) with a subtotal per family. A tool's or family's event count shows an "(N unparseable)" suffix when timestamp values were skipped, and a collapsible table lists each file with skipped values.
-- A collapsible skipped-files list shows every file that was not imported and why: unrecognized format, empty file, parse error, recognized but no timestamp columns (MFTECmd $Boot and $SDS, WxTCmd PackageIDs, mac_apt Network_Details, Network_Interfaces, and FileSharing), or duplicate.
+- A collapsible skipped-files list shows every file that was not imported and why: unrecognized format, empty file, parse error, recognized but no timestamp columns (MFTECmd $Boot and $SDS, WxTCmd PackageIDs, SumECmd RoleInfos and ChainedDbInfo, mac_apt Network_Details, Network_Interfaces, and FileSharing), or duplicate.
 - **Duplicate Unified Log exports** are imported once. A CSV and a JSONL with the same base name in one directory are duplicates, as are files whose first record matches on boot UUID, millisecond timestamp, and process UUID. The JSONL file is kept. A shared boot UUID alone does not count, since separate collections from the same boot share it.
 - **Duplicate mac_apt exports** are imported once. A CSV and a JSONL with the same base name in one directory that detect as the same output are duplicates. The JSONL file is kept, and the CSV is listed as "duplicate of <file> (same mac_apt data)".
 

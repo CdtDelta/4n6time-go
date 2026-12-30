@@ -11,16 +11,13 @@ import (
 	"time"
 
 	"github.com/cdtdelta/4n6time/internal/model"
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 	"github.com/cdtdelta/4n6time/internal/textutil"
 	"github.com/cdtdelta/4n6time/internal/timeparse"
 )
 
-// ReadResult contains the outcome of a JSONL import operation.
-type ReadResult struct {
-	Events   []*model.Event
-	Count    int
-	Excluded int
-}
+// ReadResult is the shared parser result.
+type ReadResult = parsekit.Result
 
 // ValidateFile checks if a file looks like Plaso JSONL by reading the first line.
 func ValidateFile(path string) error {
@@ -74,6 +71,13 @@ func ValidateFile(path string) error {
 // Supports both raw Plaso storage format and psort json_line output.
 // An onProgress callback is called every 10,000 events if non-nil.
 func ReadEvents(path string, onProgress func(count int)) (*ReadResult, error) {
+	return parsekit.Collect(func(sink parsekit.Sink) (*parsekit.Result, error) {
+		return Stream(path, sink, onProgress)
+	})
+}
+
+// Stream reads a Plaso JSONL file and hands its events to sink in batches.
+func Stream(path string, sink parsekit.Sink, onProgress func(count int)) (*parsekit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening file: %w", err)
@@ -86,9 +90,7 @@ func ReadEvents(path string, onProgress func(count int)) (*ReadResult, error) {
 	// Allow up to 10MB per line (some Plaso events can be very large)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 
-	var events []*model.Event
-	count := 0
-	excluded := 0
+	out := parsekit.NewWriter(sink)
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -101,21 +103,22 @@ func ReadEvents(path string, onProgress func(count int)) (*ReadResult, error) {
 		// Parse into raw map to capture all fields
 		var raw map[string]interface{}
 		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			excluded++
+			out.Excluded++
 			continue
 		}
 
 		event := mapRawToEvent(raw)
 		if event == nil {
-			excluded++
+			out.Excluded++
 			continue
 		}
 
-		events = append(events, event)
-		count++
+		if err := out.Add(event); err != nil {
+			return nil, err
+		}
 
-		if onProgress != nil && count%10000 == 0 {
-			onProgress(count)
+		if onProgress != nil && out.Count%10000 == 0 {
+			onProgress(out.Count)
 		}
 	}
 
@@ -123,11 +126,7 @@ func ReadEvents(path string, onProgress func(count int)) (*ReadResult, error) {
 		return nil, fmt.Errorf("reading file at line %d: %w", lineNum, err)
 	}
 
-	return &ReadResult{
-		Events:   events,
-		Count:    count,
-		Excluded: excluded,
-	}, nil
+	return out.Finish()
 }
 
 // mapRawToEvent converts a raw JSON map to our Event model.
@@ -742,29 +741,22 @@ func extractTagList(v interface{}) string {
 	return ""
 }
 
-// mapTimestampDescToMACB converts a Plaso timestamp_desc to MACB notation.
+// plasoMACB is the rule set for Plaso timestamp descriptions: a visit counts
+// as an access.
+var plasoMACB = parsekit.MACBRules{
+	M: []string{"modification", "modified", "written"},
+	A: []string{"access", "visited"},
+	C: []string{"change", "entry", "metadata"},
+	B: []string{"creation", "birth", "created"},
+}
+
+// mapTimestampDescToMACB converts a Plaso timestamp_desc to MACB notation,
+// or an empty string when the description names none of the four.
 func mapTimestampDescToMACB(desc string) string {
-	desc = strings.ToLower(desc)
-	macb := [4]byte{'.', '.', '.', '.'}
-
-	if strings.Contains(desc, "modification") || strings.Contains(desc, "modified") || strings.Contains(desc, "written") {
-		macb[0] = 'M'
+	if macb := plasoMACB.Map(desc); macb != "...." {
+		return macb
 	}
-	if strings.Contains(desc, "access") || strings.Contains(desc, "visited") {
-		macb[1] = 'A'
-	}
-	if strings.Contains(desc, "change") || strings.Contains(desc, "entry") || strings.Contains(desc, "metadata") {
-		macb[2] = 'C'
-	}
-	if strings.Contains(desc, "creation") || strings.Contains(desc, "birth") || strings.Contains(desc, "created") {
-		macb[3] = 'B'
-	}
-
-	result := string(macb[:])
-	if result == "...." {
-		return ""
-	}
-	return result
+	return ""
 }
 
 // normalizeDatetime converts a datetime string to "YYYY-MM-DD HH:MM:SS" in

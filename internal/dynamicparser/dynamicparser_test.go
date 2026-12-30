@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/cdtdelta/4n6time/internal/parsekit"
 )
 
 func writeTempFile(t *testing.T, content string) string {
@@ -318,9 +320,9 @@ func TestMapTimestampDescToMACB(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := mapTimestampDescToMACB(tt.desc)
+		got := parsekit.FileTimeMACB.Map(tt.desc)
 		if got != tt.want {
-			t.Errorf("mapTimestampDescToMACB(%q) = %q, want %q", tt.desc, got, tt.want)
+			t.Errorf("parsekit.FileTimeMACB.Map(%q) = %q, want %q", tt.desc, got, tt.want)
 		}
 	}
 }
