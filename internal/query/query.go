@@ -49,6 +49,8 @@ type Predicate struct {
 	left  *Predicate
 	right *Predicate
 	logic Logic
+	// fields are the columns of a predAnyLike.
+	fields []string
 }
 
 type predicateKind int
@@ -58,7 +60,31 @@ const (
 	predSimple
 	predDate
 	predComposite
+	predAnyLike
 )
+
+// AnyLike creates a predicate that is true when value occurs in at least one
+// of fields, ignoring case: what ORing a Like per field gives, as one
+// expression over the fields joined together. A keyword search over fourteen
+// columns ran fourteen pattern matches on every row; joined, it runs one
+// (5,000,000 events, a word that matches two of them: 7.4 s to 5.2 s on
+// SQLite and 9.3 s to 3.1 s on PostgreSQL). Invalid field names are dropped;
+// with none left it returns nil.
+func AnyLike(fields []string, value string) *Predicate {
+	valid := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if isValidField(f) {
+			valid = append(valid, f)
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	if len(valid) == 1 {
+		return Simple(valid[0], Like, value)
+	}
+	return &Predicate{kind: predAnyLike, fields: valid, value: value}
+}
 
 // Simple creates a predicate that compares a field to a value.
 // Returns nil if the field name is invalid or the operator is unrecognized.
@@ -179,6 +205,11 @@ func (p *Predicate) whereClauseWithDialect(d QueryDialect, startIdx int) (string
 		return fmt.Sprintf("(%s %s %s)", quotedField, p.op, placeholder),
 			[]interface{}{p.value}, startIdx + 1
 
+	case predAnyLike:
+		pattern, fold := LikePattern(p.value)
+		return "(" + d.AnyLikeSQL(p.fields, d.Placeholder(startIdx), fold) + ")",
+			[]interface{}{pattern}, startIdx + 1
+
 	case predDate:
 		return d.DateBetweenSQL(startIdx, startIdx+1),
 			[]interface{}{p.date1, p.date2}, startIdx + 2
@@ -257,6 +288,8 @@ func (p *Predicate) Fields() []string {
 		return nil
 	case predSimple:
 		return []string{p.field}
+	case predAnyLike:
+		return append([]string(nil), p.fields...)
 	case predDate:
 		return []string{"datetime"}
 	case predComposite:
@@ -375,7 +408,12 @@ func (q *Query) orderSQL(desc bool) string {
 	if q.orderBy == "" {
 		return ""
 	}
-	col, id := q.dialect.QuoteColumn(q.orderBy), q.dialect.IDColumn()
+	return q.orderSQLOn(q.dialect.QuoteColumn(q.orderBy), desc)
+}
+
+// orderSQLOn is orderSQL with the order column's expression given.
+func (q *Query) orderSQLOn(col string, desc bool) string {
+	id := q.dialect.IDColumn()
 	if desc {
 		return " ORDER BY " + col + " DESC NULLS FIRST, " + id + " DESC"
 	}
@@ -402,8 +440,54 @@ func (q *Query) BuildPageWindow(limit, offset int, desc bool) (string, []interfa
 }
 
 func (q *Query) pageWindowSQL(where string, args []interface{}, limit, offset int, desc bool) (string, []interface{}) {
+	return q.pageWindowSQLOrdered(where, args, q.orderSQL(desc), limit, offset)
+}
+
+// unindexedSorter is implemented by a dialect whose database reads rows in
+// index order when asked to sort by an indexed column, and can be told not to.
+type unindexedSorter interface {
+	// UnindexedSortColumn returns an expression with the value of the field
+	// that sorts the same way and that the database will not use the field's
+	// index to sort by. ok is false when the dialect has none for the field.
+	UnindexedSortColumn(field string) (expr string, ok bool)
+}
+
+// BuildSortedPageWindow is BuildPageWindow for a WHERE that matches few rows.
+// ok is false when the query has no WHERE or no order, or the dialect has no
+// use for it, and the caller uses BuildPageWindow.
+//
+// BuildPageWindow reads the evidence in the order column's index order and
+// stops when the slice is full. When few rows match, that walk covers most of
+// the index before it finds them, looking each row up in the table as it
+// goes. Here the database finds the matching rows by whatever is cheapest for
+// the WHERE, usually one pass over the table, and sorts only those: 7.9 s to
+// 1.9 s for a first page of 1,000 from 2,187 matches in 5,000,000 events on
+// SQLite. PostgreSQL picks between the two by its estimate of how many rows
+// match, and for a keyword it has nothing to estimate from, so it is told
+// too: a first page of 196 matches in 7,800,000 events took 20 s by the
+// index. The rows and their order are the same.
+func (q *Query) BuildSortedPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
+	where, args := q.whereSQL()
+	return q.sortedPageWindowSQL(where, args, limit, offset, desc)
+}
+
+func (q *Query) sortedPageWindowSQL(where string, args []interface{}, limit, offset int, desc bool) (string, []interface{}, bool) {
+	s, ok := q.dialect.(unindexedSorter)
+	if !ok || where == "" || q.orderBy == "" {
+		return "", nil, false
+	}
+	col, ok := s.UnindexedSortColumn(q.orderBy)
+	if !ok {
+		return "", nil, false
+	}
+	order := q.orderSQLOn(col, desc)
+	sql, args := q.pageWindowSQLOrdered(where, args, order, limit, offset)
+	return sql, args, true
+}
+
+func (q *Query) pageWindowSQLOrdered(where string, args []interface{}, evidenceOrder string, limit, offset int) (string, []interface{}) {
 	list := selectList(q.dialect)
-	evidence := fmt.Sprintf("SELECT %s FROM log2timeline%s%s LIMIT %d OFFSET %d", list, where, q.orderSQL(desc), limit, offset)
+	evidence := fmt.Sprintf("SELECT %s FROM log2timeline%s%s LIMIT %d OFFSET %d", list, where, evidenceOrder, limit, offset)
 	sql := "SELECT " + list + " FROM (SELECT * FROM (" + evidence + ") AS evidence_page UNION ALL SELECT * FROM " +
 		NotesSource(q.dialect) + where + ") AS log2timeline" + q.orderSQL(false)
 	// The WHERE appears twice. Numbered placeholders ($1) are shared by both
@@ -795,6 +879,12 @@ func (rq *RawQuery) BuildPageWindow(limit, offset int, desc bool) (string, []int
 }
 
 // BuildDeepPageWindow reports ok false: a raw clause always has a WHERE.
+// BuildSortedPageWindow is Query.BuildSortedPageWindow over the raw WHERE.
+func (rq *RawQuery) BuildSortedPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
+	where, args := rq.rawWhereSQL()
+	return rq.sortedPageWindowSQL(where, args, limit, offset, desc)
+}
+
 func (rq *RawQuery) BuildDeepPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
 	return "", nil, false
 }

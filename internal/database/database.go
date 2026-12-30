@@ -467,10 +467,17 @@ func (db *SQLiteStore) GetDistinctValuesFiltered(fieldName, whereClause string, 
 	return distinctValuesScoped(db.conn, db.dialect, fieldName, whereClause, whereArgs)
 }
 
+// DistinctValuesScoped returns, for each of fields, its distinct values and
+// their counts among the rows whereClause matches, evidence and examiner
+// notes together, reading the rows once (see distinctValuesScopedOnePass).
+func (db *SQLiteStore) DistinctValuesScoped(fields []string, whereClause string, whereArgs []interface{}) (map[string]map[string]int64, error) {
+	return distinctValuesScopedOnePass(db.conn, db.dialect, fields, whereClause, whereArgs)
+}
+
 // GetMinMaxDateFiltered returns min/max datetime values scoped to a WHERE clause.
 func (db *SQLiteStore) GetMinMaxDateFiltered(whereClause string, whereArgs []interface{}) (minDate, maxDate string, err error) {
 	q := fmt.Sprintf(
-		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE "+PlausibleDateGuard+" AND (%s)",
+		"SELECT COALESCE(min(datetime), ''), COALESCE(max(datetime), '') FROM log2timeline WHERE "+SQLitePlausibleDateGuard+" AND (%s)",
 		whereClause)
 	err = db.conn.QueryRow(q, whereArgs...).Scan(&minDate, &maxDate)
 	return

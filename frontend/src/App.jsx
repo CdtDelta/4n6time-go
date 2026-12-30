@@ -1178,13 +1178,19 @@ function App() {
   // advanced clause naming one, a simple keyword search when keyword search
   // reads one, or a filter panel row on one (simple mode only; advanced mode
   // ignores the panel). Edits that the view depends on reload the page.
-  const viewDependsOn = useCallback((fields) => {
+  //
+  // tagAppendOnly says the tag edit only added a tag to what was there. A row
+  // a keyword search found is still found then, and only rows on the page
+  // were edited, so the keyword search does not make the page stale. Reloading
+  // it runs the whole search again, for the page and for the chart, which on
+  // a large case takes far longer than the edit.
+  const viewDependsOn = useCallback((fields, { tagAppendOnly = false } = {}) => {
     const bq = activeBaseQueryRef.current
     if (bq?.field && fields.includes(bq.field)) return true
     if (searchMode === 'advanced' && activeSearch) {
       return fields.some(f => new RegExp(`\\b${f}\\b`, 'i').test(activeSearch))
     }
-    if (activeSearch && fields.some(f => KEYWORD_SEARCH_EDITABLE_FIELDS.includes(f))) return true
+    if (activeSearch && fields.some(f => KEYWORD_SEARCH_EDITABLE_FIELDS.includes(f) && !(f === 'tag' && tagAppendOnly))) return true
     return !!activeFilters?.filters?.some(f => fields.includes(f.field))
   }, [searchMode, activeSearch, activeFilters])
 
@@ -1211,7 +1217,7 @@ function App() {
       }
       setBulkTag('')
       setBulkColor('')
-      if (viewDependsOn(edited)) {
+      if (viewDependsOn(edited, { tagAppendOnly: true })) {
         loadPage(currentPage)
         setHistogramVersion(v => v + 1)
       } else {

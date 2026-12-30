@@ -17,6 +17,9 @@ func (pgTestDialect) DateBetweenSQL(a, b int) string {
 }
 func (pgTestDialect) NoteDatetimeSQL(column string) string { return column }
 func (pgTestDialect) OffsetSQLType() string                { return "BIGINT" }
+func (pgTestDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
+	return "concat_ws(chr(31), " + strings.Join(fields, ", ") + ") ILIKE " + placeholder
+}
 func (pgTestDialect) LikeSQL(field string, negate bool, placeholder string, fold bool) string {
 	op := "ILIKE"
 	if negate {

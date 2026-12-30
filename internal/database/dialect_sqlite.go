@@ -20,6 +20,22 @@ func (d *SQLiteDialect) LikeSQL(field string, negate bool, placeholder string, f
 	return query.SQLiteLike(d.QuoteColumn(field), negate, placeholder, fold)
 }
 
+// UnindexedColumn: see query.sqliteQueryDialect.
+func (d *SQLiteDialect) UnindexedColumn(col string) string { return "+" + col }
+
+// UnindexedSortColumn: see query.sqliteQueryDialect.
+func (d *SQLiteDialect) UnindexedSortColumn(field string) (string, bool) {
+	return d.UnindexedColumn(d.QuoteColumn(field)), true
+}
+
+func (d *SQLiteDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
+	cols := make([]string, len(fields))
+	for i, f := range fields {
+		cols[i] = d.QuoteColumn(f)
+	}
+	return query.SQLiteAnyLike(cols, placeholder, fold)
+}
+
 func (d *SQLiteDialect) DateBetweenSQL(paramIdx1, paramIdx2 int) string {
 	return "(datetime BETWEEN datetime(?) AND datetime(?))"
 }

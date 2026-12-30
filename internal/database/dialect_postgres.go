@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/cdtdelta/4n6time/internal/query"
 )
@@ -37,6 +38,17 @@ func (d *PostgresDialect) Placeholder(index int) string    { return fmt.Sprintf(
 func (d *PostgresDialect) IDColumn() string                { return "id" }
 func (d *PostgresDialect) QuoteColumn(name string) string  { return pgQuoteCol(name) }
 
+// UnindexedSortColumn gives datetime a form that sorts the same and that the
+// datetime index does not serve, so a page of a sparse search is found by a
+// scan and a sort instead of a walk along the index (see
+// query.BuildSortedPageWindow). Other columns have no such form here.
+func (d *PostgresDialect) UnindexedSortColumn(field string) (string, bool) {
+	if field != "datetime" {
+		return "", false
+	}
+	return "(datetime + INTERVAL '0')", true
+}
+
 // LikeSQL uses ILIKE, so the match ignores case as SQLite's LIKE does. The
 // pattern is lower-cased text when fold is set, which ILIKE matches as well.
 // A column that is not text (the integer columns and datetime) is cast,
@@ -51,6 +63,16 @@ func (d *PostgresDialect) LikeSQL(field string, negate bool, placeholder string,
 		op = "NOT ILIKE"
 	}
 	return col + " " + op + " " + placeholder + ` ESCAPE '\'`
+}
+
+// AnyLikeSQL joins the fields with concat_ws, which skips NULLs and takes
+// any column type, and matches the pattern once.
+func (d *PostgresDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
+	cols := make([]string, len(fields))
+	for i, f := range fields {
+		cols[i] = d.QuoteColumn(f)
+	}
+	return fmt.Sprintf("concat_ws(chr(%d), %s) ILIKE %s ESCAPE '\\'", query.AnyLikeSeparator, strings.Join(cols, ", "), placeholder)
 }
 
 func (d *PostgresDialect) DateBetweenSQL(paramIdx1, paramIdx2 int) string {
