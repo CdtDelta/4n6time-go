@@ -23,6 +23,11 @@ func (d *SQLiteDialect) LikeSQL(field string, negate bool, placeholder string, f
 // UnindexedColumn: see query.sqliteQueryDialect.
 func (d *SQLiteDialect) UnindexedColumn(col string) string { return "+" + col }
 
+// UnindexedSortColumn: see query.sqliteQueryDialect.
+func (d *SQLiteDialect) UnindexedSortColumn(field string) (string, bool) {
+	return d.UnindexedColumn(d.QuoteColumn(field)), true
+}
+
 func (d *SQLiteDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
 	cols := make([]string, len(fields))
 	for i, f := range fields {

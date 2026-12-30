@@ -87,6 +87,11 @@ func (d sqliteQueryDialect) LikeSQL(field string, negate bool, placeholder strin
 // keeps the planner from using the column's index.
 func (d sqliteQueryDialect) UnindexedColumn(col string) string { return "+" + col }
 
+// UnindexedSortColumn: any column, by the unary plus.
+func (d sqliteQueryDialect) UnindexedSortColumn(field string) (string, bool) {
+	return d.UnindexedColumn(d.QuoteColumn(field)), true
+}
+
 func (d sqliteQueryDialect) AnyLikeSQL(fields []string, placeholder string, fold bool) string {
 	cols := make([]string, len(fields))
 	for i, f := range fields {

@@ -446,9 +446,10 @@ func (q *Query) pageWindowSQL(where string, args []interface{}, limit, offset in
 // unindexedSorter is implemented by a dialect whose database reads rows in
 // index order when asked to sort by an indexed column, and can be told not to.
 type unindexedSorter interface {
-	// UnindexedColumn returns an expression with col's value that the
-	// database will not use col's index to sort by.
-	UnindexedColumn(col string) string
+	// UnindexedSortColumn returns an expression with the value of the field
+	// that sorts the same way and that the database will not use the field's
+	// index to sort by. ok is false when the dialect has none for the field.
+	UnindexedSortColumn(field string) (expr string, ok bool)
 }
 
 // BuildSortedPageWindow is BuildPageWindow for a WHERE that matches few rows.
@@ -461,7 +462,10 @@ type unindexedSorter interface {
 // goes. Here the database finds the matching rows by whatever is cheapest for
 // the WHERE, usually one pass over the table, and sorts only those: 7.9 s to
 // 1.9 s for a first page of 1,000 from 2,187 matches in 5,000,000 events on
-// SQLite. The rows and their order are the same.
+// SQLite. PostgreSQL picks between the two by its estimate of how many rows
+// match, and for a keyword it has nothing to estimate from, so it is told
+// too: a first page of 196 matches in 7,800,000 events took 20 s by the
+// index. The rows and their order are the same.
 func (q *Query) BuildSortedPageWindow(limit, offset int, desc bool) (string, []interface{}, bool) {
 	where, args := q.whereSQL()
 	return q.sortedPageWindowSQL(where, args, limit, offset, desc)
@@ -472,7 +476,11 @@ func (q *Query) sortedPageWindowSQL(where string, args []interface{}, limit, off
 	if !ok || where == "" || q.orderBy == "" {
 		return "", nil, false
 	}
-	order := q.orderSQLOn(s.UnindexedColumn(q.dialect.QuoteColumn(q.orderBy)), desc)
+	col, ok := s.UnindexedSortColumn(q.orderBy)
+	if !ok {
+		return "", nil, false
+	}
+	order := q.orderSQLOn(col, desc)
 	sql, args := q.pageWindowSQLOrdered(where, args, order, limit, offset)
 	return sql, args, true
 }

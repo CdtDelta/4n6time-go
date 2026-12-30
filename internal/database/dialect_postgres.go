@@ -38,6 +38,17 @@ func (d *PostgresDialect) Placeholder(index int) string    { return fmt.Sprintf(
 func (d *PostgresDialect) IDColumn() string                { return "id" }
 func (d *PostgresDialect) QuoteColumn(name string) string  { return pgQuoteCol(name) }
 
+// UnindexedSortColumn gives datetime a form that sorts the same and that the
+// datetime index does not serve, so a page of a sparse search is found by a
+// scan and a sort instead of a walk along the index (see
+// query.BuildSortedPageWindow). Other columns have no such form here.
+func (d *PostgresDialect) UnindexedSortColumn(field string) (string, bool) {
+	if field != "datetime" {
+		return "", false
+	}
+	return "(datetime + INTERVAL '0')", true
+}
+
 // LikeSQL uses ILIKE, so the match ignores case as SQLite's LIKE does. The
 // pattern is lower-cased text when fold is set, which ILIKE matches as well.
 // A column that is not text (the integer columns and datetime) is cast,
