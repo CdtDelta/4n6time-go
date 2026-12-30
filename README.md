@@ -9,7 +9,7 @@ Forensic timeline analysis tool, rewritten from Python to Go. Desktop applicatio
 ## Features
 
 - Import L2T CSV, Plaso JSONL, TLN, L2TTLN, dynamic CSV, **EZ Tools CSV**, and **macOS Unified Log** (CSV and JSONL) files, and **mac_apt** (CSV and JSONL) files (tested with 2GB+ files, millions of events)
-- **EZ Tools CSV import**: auto-detect and import output from Eric Zimmerman's tools with multi-timestamp expansion (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 38 subtypes total)
+- **EZ Tools CSV import**: auto-detect and import output from Eric Zimmerman's tools with multi-timestamp expansion (EvtxECmd, PECmd, LECmd, JLECmd, SBECmd, MFTECmd, AmcacheParser, SrumECmd, SumECmd, RBCmd, WxTCmd, AppCompatCacheParser, RecentFileCacheParser; 39 subtypes total)
 - **macOS Unified Log import**: CSV and JSONL output from Mandiant's macos-UnifiedLogs `unifiedlog_iterator`
 - **mac_apt import**: CSV and JSONL output from ydkhatri's mac_apt (tested with v1.36.2), including Spotlight store files
 - **Import Folder (Recursive)**: walk a collection folder up to 3 levels deep and import every supported EZ Tools, Unified Log, and mac_apt file, with a summary grouped by tool family, duplicate exports skipped, and unparseable timestamp counts shown
