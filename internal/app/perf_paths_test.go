@@ -329,3 +329,45 @@ func TestSparseSearchPagesInGridOrder(t *testing.T) {
 		}
 	})
 }
+
+// The window does not reload a keyword search after a bulk tag add: it relies
+// on a row the search found still being found, with the same total, whatever
+// the row's tags were and whether the keyword matched in the tag itself.
+func TestBulkAddTagKeepsKeywordMatches(t *testing.T) {
+	ppBoth(t, func(t *testing.T, driver string, store fvStore) {
+		events := []*model.Event{
+			{Datetime: "2025-01-01 00:00:01", Desc: "ran putty.exe"},
+			{Datetime: "2025-01-01 00:00:02", Desc: "other", Tag: "Putty"},
+			{Datetime: "2025-01-01 00:00:03", Desc: "other", Tag: "a , putty , b"},
+			{Datetime: "2025-01-01 00:00:04", Filename: "C:/PUTTY/x", Tag: "review"},
+			{Datetime: "2025-01-01 00:00:05", Desc: "unrelated"},
+		}
+		if _, err := store.InsertEvents(events, nil); err != nil {
+			t.Fatalf("InsertEvents: %v", err)
+		}
+		app := &App{store: store, driver: driver}
+		search := func() ([]int64, int64) {
+			resp, err := app.QueryEvents(QueryRequest{SearchText: "putty", OrderBy: "datetime", Page: 1, PageSize: 100})
+			if err != nil {
+				t.Fatalf("QueryEvents: %v", err)
+			}
+			var ids []int64
+			for _, e := range resp.Events {
+				ids = append(ids, e.ID)
+			}
+			return ids, resp.TotalCount
+		}
+		before, total := search()
+		if len(before) != 4 || total != 4 {
+			t.Fatalf("search found %d rows (total %d), want 4", len(before), total)
+		}
+		for _, tag := range []string{"review", "Putty", "new tag"} {
+			if _, err := app.BulkAddTag(before, tag); err != nil {
+				t.Fatalf("BulkAddTag %q: %v", tag, err)
+			}
+			if after, n := search(); !reflect.DeepEqual(after, before) || n != total {
+				t.Errorf("after adding %q the search gives %v (total %d), want %v (total %d)", tag, after, n, before, total)
+			}
+		}
+	})
+}
