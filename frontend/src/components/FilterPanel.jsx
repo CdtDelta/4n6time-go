@@ -301,7 +301,7 @@ function FilterPanel({ visible, onApply, onClear, dbInfo, activeFilters, filterV
               <input
                 type="text"
                 value={filter.value}
-                placeholder={filter.operator.includes('LIKE') ? '%pattern%' : 'value'}
+                placeholder="value"
                 onChange={(e) => updateFilter(i, 'value', e.target.value)}
                 disabled={disabled}
                 title={tip}
